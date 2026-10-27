@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-27T18:16:01.955Z",
+  "generatedAt": "2026-10-27T18:18:45.793Z",
   "collections": [
     {
       "name": "users",
@@ -967,9 +967,11 @@
         }
       ],
       "indexes": [
-        "CREATE UNIQUE INDEX idx_nf_contrato_numero ON notas_fiscais (contrato_id, numero_nf, serie)",
         "CREATE INDEX idx_nf_vinculo ON notas_fiscais (vinculo_os)",
-        "CREATE INDEX idx_nf_os ON notas_fiscais (os_omie)"
+        "CREATE INDEX idx_nf_os ON notas_fiscais (os_omie)",
+        "CREATE UNIQUE INDEX `idx_nf_os_unica` ON `notas_fiscais` (os_omie) WHERE os_omie > 0",
+        "CREATE INDEX `idx_nf_numero` ON `notas_fiscais` (numero_nf)",
+        "CREATE INDEX `idx_nf_contrato` ON `notas_fiscais` (contrato_id)"
       ]
     },
     {
