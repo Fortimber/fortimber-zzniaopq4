@@ -78,6 +78,14 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
     disabled: false,
     path: '/uat',
   },
+  {
+    id: 'omie',
+    label: 'Omie',
+    group: 'PRINCIPAL',
+    icon: 'Factory',
+    disabled: false,
+    path: '/omie',
+  },
 
   // OPERACIONAL
   {
