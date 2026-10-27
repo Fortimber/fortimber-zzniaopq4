@@ -318,9 +318,15 @@ export const Omie: React.FC = () => {
                       {d.observacao_original || '—'}
                     </TableCell>
                     <TableCell className="text-xs text-amber-800">
-                      {d.origem_vinculo === 'texto_nao_confiavel'
-                        ? 'só texto na observação (não é vínculo)'
-                        : 'projeto não corresponde a NF conhecida'}
+                      {/* Três motivos distintos, e a diferença importa na reunião:
+                          projeto preenchido mas inválido NÃO é "texto solto" — é pior,
+                          porque parece certo. Derivado do dado: projeto_omie > 0
+                          significa que alguém escolheu um projeto. */}
+                      {d.projeto_omie && d.projeto_omie > 0
+                        ? `projeto ${d.projeto_omie} não existe como NF (projeto preenchido errado)`
+                        : d.codigo_lancamento_integracao
+                          ? 'código de integração não aponta para NF conhecida'
+                          : 'sem projeto e sem integração — só texto na observação'}
                     </TableCell>
                   </TableRow>
                 ))}
