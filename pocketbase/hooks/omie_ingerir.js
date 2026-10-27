@@ -1,15 +1,19 @@
 // F2 — hook de leitura do Omie (SPEC-F2-01 v5)
-// POST /backend/v1/omie/ingerir   body: { recurso: 'os'|'contaspagar', payload: {...} }
+// POST /backend/v1/omie/ingerir
+//   body: { recurso: 'os'|'contaspagar', payload: {...}, associacoes?: { cCodIntOS: codigoContrato } }
 // Recebe o payload CRU de uma resposta da API Omie (ListarOS / ListarContasPagar),
 // classifica o vínculo e grava no modelo canônico. NÃO chama a API Omie:
 // a chamada HTTP é do coletor (server-side, com app_key/app_secret em secret).
 // Acesso: operador/admin. Cada execução deixa trilha em execucoes_omie.
 //
-// REGRAS DA v5 (núcleo de work/fortimber-domain/omie.ts + ingestao.ts):
-//  - OS: vínculo por convenção (cNumContrato) → associado (mapa) → sem_vinculo
-//  - despesa: projeto (>0) → código de integração → NUNCA texto livre
-//  - 0 e negativo NÃO são IDs válidos (a API Omie manda 0 quando não informado)
-//  - nada é adivinhado; o que não tem vínculo vira divergência
+// REGRAS DA v5 (núcleo de work/fortimber-domain/omie.ts + ingestao.ts) —
+// vínculo OS→contrato, em ordem, e NADA além disso:
+//   1. cNumContrato (convenção de processo) que corresponda a contrato conhecido
+//   2. cCodIntOS que siga a NOSSA convenção CTR-<codigo>-NF<seq> (OS criada por nós)
+//   3. associação confirmada por humano (body.associacoes) ou já persistida
+//   4. senão → sem_vinculo + fila de divergências
+// Despesa→NF: projeto (>0) → código de integração → NUNCA texto livre.
+// 0 e negativo NÃO são IDs válidos (a API Omie manda 0 quando não informado).
 //
 // NOTA TÉCNICA (PocketBase JSVM): callbacks rodam em pools de VM separados do
 // escopo do arquivo — funções declaradas no topo NÃO existem em runtime. Por
@@ -66,11 +70,32 @@ routerAdd(
       if (s === 'ATRASADO') return 'atrasado'
       return 'emaberto'
     }
+    // Extrai o código do contrato de uma chave no formato CTR-<codigo>-NF<seq>.
+    // É a NOSSA convenção (chaveIntegracaoOS), então a presença dela é prova
+    // de que a OS nasceu do nosso lado — não é adivinhação.
+    function contratoDaChave(chave, contratosConhecidos) {
+      const m = /^CTR-(.+)-NF\d+$/.exec(String(chave || '').toUpperCase())
+      if (!m) return null
+      const codigo = normalizarCodigo(m[1])
+      return contratosConhecidos.indexOf(codigo) >= 0 ? codigo : null
+    }
     function vincularOS(cNumContrato, cCodIntOS, associacoes, contratosConhecidos) {
+      // 1) convenção de processo
       const porConvencao = cNumContrato ? normalizarCodigo(cNumContrato) : ''
       if (porConvencao && contratosConhecidos.indexOf(porConvencao) >= 0) {
         return { estado: 'convencao', codigoContrato: porConvencao, motivo: '', revisao: false }
       }
+      // 2) a própria chave de integração segue nossa convenção
+      const porChave = contratoDaChave(cCodIntOS, contratosConhecidos)
+      if (porChave) {
+        return {
+          estado: 'convencao',
+          codigoContrato: porChave,
+          motivo: 'chave de integração CTR-<contrato>-NF<seq>',
+          revisao: false,
+        }
+      }
+      // 3) associação confirmada por humano (ou já persistida)
       if (cCodIntOS && associacoes[cCodIntOS]) {
         return {
           estado: 'associado',
@@ -79,6 +104,7 @@ routerAdd(
           revisao: false,
         }
       }
+      // 4) sem vínculo confiável — nunca palpite
       return {
         estado: 'sem_vinculo',
         codigoContrato: null,
@@ -159,7 +185,26 @@ routerAdd(
         for (const c of $app.findRecordsByFilter('contratos', '', '', 500, 0)) {
           contratosConhecidos.push(normalizarCodigo(c.getString('codigo')))
         }
+
+        // associações: as recebidas no corpo + as já persistidas em notas_fiscais
         const associacoes = {}
+        const recebidas = body.associacoes || {}
+        for (const k in recebidas) associacoes[String(k)] = normalizarCodigo(recebidas[k])
+        for (const nf of $app.findRecordsByFilter(
+          'notas_fiscais',
+          'codigo_integracao_os != "" && contrato_id != ""',
+          '',
+          500,
+          0,
+        )) {
+          const chave = nf.getString('codigo_integracao_os')
+          if (!chave) continue
+          try {
+            const c = $app.findRecordById('contratos', nf.getString('contrato_id'))
+            associacoes[chave] = normalizarCodigo(c.getString('codigo'))
+          } catch (_) {}
+        }
+
         const nfCol = $app.findCollectionByNameOrId('notas_fiscais')
         const lista = payload.os_cadastro || []
         lidos = lista.length
