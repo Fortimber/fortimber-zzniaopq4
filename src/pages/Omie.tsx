@@ -38,6 +38,8 @@ export const Omie: React.FC = () => {
   const [logado, setLogado] = useState(pb.authStore.isValid)
   const [email, setEmail] = useState('uat@fortimber.local')
   const [senha, setSenha] = useState('')
+  const [verSenha, setVerSenha] = useState(false)
+  const [capsLock, setCapsLock] = useState(false)
   const [painel, setPainel] = useState<PainelOmie | null>(null)
   const [divergencias, setDivergencias] = useState<Divergencia[]>([])
   const [execucoes, setExecucoes] = useState<ExecucaoOmie[]>([])
@@ -67,12 +69,29 @@ export const Omie: React.FC = () => {
 
   const login = async () => {
     setErro('')
+    // espaço sobrando no fim da senha é a causa nº 1 de "credencial inválida"
+    // (copiar/colar do doc, teclado do celular) — o PocketBase não faz trim.
+    const identidade = email.trim()
+    const segredo = senha.trim()
+    if (!identidade || !segredo) {
+      setErro('Preencha e-mail e senha.')
+      return
+    }
     setOcupado(true)
     try {
-      await pb.collection('users').authWithPassword(email, senha)
+      await pb.collection('users').authWithPassword(identidade, segredo)
       setLogado(true)
     } catch (e) {
-      setErro('Login inválido: ' + (e as Error).message)
+      const status = (e as { status?: number }).status
+      if (status === 400) {
+        setErro(
+          'E-mail ou senha não conferem. Confira maiúsculas/minúsculas e se a senha tem espaço no fim — a senha é exatamente "Fortimber@2026" (F maiúsculo, @ e sem espaço).',
+        )
+      } else if (status === 429) {
+        setErro('Muitas tentativas seguidas. Aguarde ~30 segundos e tente de novo.')
+      } else {
+        setErro('Não foi possível conectar ao servidor: ' + (e as Error).message)
+      }
     } finally {
       setOcupado(false)
     }
@@ -106,18 +125,41 @@ export const Omie: React.FC = () => {
             <CardTitle>Acesso do operador</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email" />
             <Input
-              type="password"
-              value={senha}
-              onChange={(e) => setSenha(e.target.value)}
-              placeholder="senha"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void login()
-              }}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="email"
+              autoComplete="username"
             />
+            <div className="space-y-1">
+              <Input
+                type={verSenha ? 'text' : 'password'}
+                value={senha}
+                onChange={(e) => setSenha(e.target.value)}
+                placeholder="senha"
+                autoComplete="current-password"
+                onKeyUp={(e) => setCapsLock(e.getModifierState && e.getModifierState('CapsLock'))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void login()
+                }}
+              />
+              <label className="flex items-center gap-2 text-xs text-[#617169] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={verSenha}
+                  onChange={(e) => setVerSenha(e.target.checked)}
+                  className="h-3 w-3"
+                />
+                Mostrar senha
+              </label>
+            </div>
+            {capsLock && (
+              <p className="text-xs text-amber-700">
+                Caps Lock está ativado — a senha diferencia maiúsculas.
+              </p>
+            )}
             <Button onClick={() => void login()} disabled={ocupado || !senha}>
-              Entrar
+              {ocupado ? 'Entrando…' : 'Entrar'}
             </Button>
             {erro && <p className="text-sm text-red-600">{erro}</p>}
           </CardContent>
