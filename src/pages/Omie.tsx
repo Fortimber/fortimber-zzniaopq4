@@ -168,13 +168,16 @@ export const Omie: React.FC = () => {
               </p>
             </CardContent>
           </Card>
-          <Card className={painel.totais.lacunas > 0 ? 'border-amber-300' : ''}>
+          <Card className={painel.despesasSemVinculo.length > 0 ? 'border-amber-300' : ''}>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm text-[#617169]">Lacunas abertas</CardTitle>
+              <CardTitle className="text-sm text-[#617169]">Despesas sem vínculo</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-2xl font-semibold">{painel.totais.lacunas}</p>
-              <p className="text-xs text-[#617169]">{brl(painel.valorSemVinculo)} sem vínculo</p>
+              <p className="text-2xl font-semibold">{painel.despesasSemVinculo.length}</p>
+              <p className="text-xs text-[#617169]">
+                {brl(painel.valorSemVinculo)} fora da margem · {painel.divergenciasAbertas}{' '}
+                divergência(s) aberta(s)
+              </p>
             </CardContent>
           </Card>
         </div>
