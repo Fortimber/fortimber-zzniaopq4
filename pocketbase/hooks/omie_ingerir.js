@@ -6,23 +6,23 @@
 // a chamada HTTP é do coletor (server-side, com app_key/app_secret em secret).
 // Acesso: operador/admin. Cada execução deixa trilha em execucoes_omie.
 //
-// REGRAS DA v5 (núcleo de work/fortimber-domain/omie.ts + ingestao.ts) —
-// vínculo OS→contrato, em ordem, e NADA além disso:
+// REGRAS DA v5 (núcleo de work/fortimber-domain/omie.ts + ingestao.ts):
 //   1. cNumContrato (convenção de processo) que corresponda a contrato conhecido
-//   2. cCodIntOS que siga a NOSSA convenção CTR-<codigo>-NF<seq> (OS criada por nós)
+//   2. cCodIntOS que siga a NOSSA convenção CTR-<codigo>-NF<seq>
 //   3. associação confirmada por humano (body.associacoes) ou já persistida
 //   4. senão → sem_vinculo + fila de divergências
 // Despesa→NF: projeto (>0) → código de integração → NUNCA texto livre.
 // 0 e negativo NÃO são IDs válidos (a API Omie manda 0 quando não informado).
 //
+// DIVERGÊNCIA É IDEMPOTENTE: reingerir o mesmo lote não cria outra linha para o
+// mesmo problema (referência + origem) — senão a fila infla a cada coleta.
+//
 // NOTA TÉCNICA (PocketBase JSVM): callbacks rodam em pools de VM separados do
-// escopo do arquivo — funções declaradas no topo NÃO existem em runtime. Por
-// isso todo o núcleo é declarado DENTRO do corpo do handler.
+// escopo do arquivo — funções declaradas no topo NÃO existem em runtime.
 routerAdd(
   'POST',
   '/backend/v1/omie/ingerir',
   (e) => {
-    // ---- núcleo inline (obrigatório no JSVM) ----
     function normalizarCodigo(v) {
       return String(v === null || v === undefined ? '' : v)
         .normalize('NFD')
@@ -70,9 +70,6 @@ routerAdd(
       if (s === 'ATRASADO') return 'atrasado'
       return 'emaberto'
     }
-    // Extrai o código do contrato de uma chave no formato CTR-<codigo>-NF<seq>.
-    // É a NOSSA convenção (chaveIntegracaoOS), então a presença dela é prova
-    // de que a OS nasceu do nosso lado — não é adivinhação.
     function contratoDaChave(chave, contratosConhecidos) {
       const m = /^CTR-(.+)-NF\d+$/.exec(String(chave || '').toUpperCase())
       if (!m) return null
@@ -80,12 +77,10 @@ routerAdd(
       return contratosConhecidos.indexOf(codigo) >= 0 ? codigo : null
     }
     function vincularOS(cNumContrato, cCodIntOS, associacoes, contratosConhecidos) {
-      // 1) convenção de processo
       const porConvencao = cNumContrato ? normalizarCodigo(cNumContrato) : ''
       if (porConvencao && contratosConhecidos.indexOf(porConvencao) >= 0) {
         return { estado: 'convencao', codigoContrato: porConvencao, motivo: '', revisao: false }
       }
-      // 2) a própria chave de integração segue nossa convenção
       const porChave = contratoDaChave(cCodIntOS, contratosConhecidos)
       if (porChave) {
         return {
@@ -95,7 +90,6 @@ routerAdd(
           revisao: false,
         }
       }
-      // 3) associação confirmada por humano (ou já persistida)
       if (cCodIntOS && associacoes[cCodIntOS]) {
         return {
           estado: 'associado',
@@ -104,7 +98,6 @@ routerAdd(
           revisao: false,
         }
       }
-      // 4) sem vínculo confiável — nunca palpite
       return {
         estado: 'sem_vinculo',
         codigoContrato: null,
@@ -140,6 +133,29 @@ routerAdd(
         motivo: 'sem projeto e sem código de integração — apenas texto livre na observação',
       }
     }
+    // Divergência idempotente: mesma origem + mesma referência ainda aberta → não duplica.
+    function registrarDivergencia(origem, referencia, descricao, valor) {
+      try {
+        const existentes = $app.findRecordsByFilter(
+          'divergencias',
+          'origem = {:o} && referencia = {:r} && estado != "resolvida" && estado != "ignorada"',
+          '',
+          1,
+          0,
+          { o: origem, r: referencia },
+        )
+        if (existentes.length > 0) return false
+      } catch (_) {}
+      const dvCol = $app.findCollectionByNameOrId('divergencias')
+      const dv = new Record(dvCol)
+      dv.set('origem', origem)
+      dv.set('referencia', referencia)
+      dv.set('descricao', descricao)
+      dv.set('estado', 'aberta')
+      dv.set('valor_envolvido', valor)
+      $app.save(dv)
+      return true
+    }
 
     // ---- autorização (matriz F1-T06) ----
     const auth = e.auth
@@ -165,7 +181,6 @@ routerAdd(
     exec.set('iniciado_em', new DateTime().string())
     exec.set('resultado', 'ok')
 
-    // projetos conhecidos (espelho) — usados para classificar despesas
     const projetos = []
     for (const p of $app.findRecordsByFilter('projetos_omie', '', '', 500, 0)) {
       projetos.push({
@@ -186,7 +201,6 @@ routerAdd(
           contratosConhecidos.push(normalizarCodigo(c.getString('codigo')))
         }
 
-        // associações: as recebidas no corpo + as já persistidas em notas_fiscais
         const associacoes = {}
         const recebidas = body.associacoes || {}
         for (const k in recebidas) associacoes[String(k)] = normalizarCodigo(recebidas[k])
@@ -255,15 +269,16 @@ routerAdd(
           aceitos++
 
           if (v.revisao) {
-            const dvCol = $app.findCollectionByNameOrId('divergencias')
-            const dv = new Record(dvCol)
-            dv.set('origem', 'os_sem_contrato')
-            dv.set('referencia', cCodInt || numOS || String(osId === null ? '' : osId))
-            dv.set('descricao', 'OS ' + (numOS || osId) + ' sem vínculo com contrato: ' + v.motivo)
-            dv.set('estado', 'aberta')
-            dv.set('valor_envolvido', numeroOmie(cab.nValorTotal))
-            $app.save(dv)
-            divergencias++
+            const ref = cCodInt || numOS || String(osId === null ? '' : osId)
+            if (
+              registrarDivergencia(
+                'os_sem_contrato',
+                ref,
+                'OS ' + (numOS || osId) + ' sem vínculo com contrato: ' + v.motivo,
+                numeroOmie(cab.nValorTotal),
+              )
+            )
+              divergencias++
           }
         }
       } else {
@@ -309,24 +324,22 @@ routerAdd(
           aceitos++
 
           if (!v.notaFiscalId) {
-            const dvCol = $app.findCollectionByNameOrId('divergencias')
-            const dv = new Record(dvCol)
-            dv.set('origem', 'despesa_sem_nf')
-            dv.set('referencia', integ || String(omieId === null ? '' : omieId))
-            dv.set(
-              'descricao',
-              'Despesa de ' +
-                numeroOmie(bruta.valor_documento) +
-                ' sem NF vinculada: ' +
-                v.motivo +
-                (bruta.observacao
-                  ? ' — observação: "' + String(bruta.observacao).slice(0, 120) + '"'
-                  : ''),
+            const ref = integ || String(omieId === null ? '' : omieId)
+            if (
+              registrarDivergencia(
+                'despesa_sem_nf',
+                ref,
+                'Despesa de ' +
+                  numeroOmie(bruta.valor_documento) +
+                  ' sem NF vinculada: ' +
+                  v.motivo +
+                  (bruta.observacao
+                    ? ' — observação: "' + String(bruta.observacao).slice(0, 120) + '"'
+                    : ''),
+                numeroOmie(bruta.valor_documento),
+              )
             )
-            dv.set('estado', 'aberta')
-            dv.set('valor_envolvido', numeroOmie(bruta.valor_documento))
-            $app.save(dv)
-            divergencias++
+              divergencias++
           }
         }
       }
