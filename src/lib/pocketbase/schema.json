@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-27T18:12:13.234Z",
+  "generatedAt": "2026-10-27T18:16:01.955Z",
   "collections": [
     {
       "name": "users",
@@ -860,7 +860,7 @@
         {
           "name": "contrato_id",
           "type": "relation",
-          "required": true,
+          "required": false,
           "system": false,
           "collectionRef": "contratos"
         },
