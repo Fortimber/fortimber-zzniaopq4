@@ -156,6 +156,39 @@ routerAdd(
       $app.save(dv)
       return true
     }
+    // Fecha automaticamente as divergências que ESTA coleta resolveu. Sem isso a
+    // fila fica mentindo: aponta problema que já não existe (ex.: OS que ganhou
+    // vínculo depois, despesa que ganhou projeto). A trilha fica com o motivo.
+    function fecharDivergenciasResolvidas(origens, referenciasResolvidas) {
+      let fechadas = 0
+      try {
+        for (const origem of origens) {
+          const abertas = $app.findRecordsByFilter(
+            'divergencias',
+            'origem = {:o} && estado != "resolvida" && estado != "ignorada"',
+            '',
+            200,
+            0,
+            { o: origem },
+          )
+          for (const dv of abertas) {
+            const ref = dv.getString('referencia')
+            if (referenciasResolvidas.indexOf(ref) < 0) continue
+            dv.set('estado', 'resolvida')
+            dv.set(
+              'resolucao',
+              'resolvida automaticamente: vínculo estabelecido na coleta de ' +
+                new DateTime().string().slice(0, 10),
+            )
+            dv.set('resolvido_por', 'conector-omie')
+            dv.set('resolvido_em', new DateTime().string())
+            $app.save(dv)
+            fechadas++
+          }
+        }
+      } catch (_) {}
+      return fechadas
+    }
 
     // ---- autorização (matriz F1-T06) ----
     const auth = e.auth
@@ -193,6 +226,10 @@ routerAdd(
     let lidos = 0
     let aceitos = 0
     let divergencias = 0
+    let autoFechadas = 0
+    // referências que ESTA coleta resolveu (por recurso)
+    const resolvidasOS = []
+    const resolvidasDespesa = []
 
     try {
       if (recurso === 'os') {
@@ -268,8 +305,8 @@ routerAdd(
           $app.save(rec)
           aceitos++
 
+          const ref = cCodInt || numOS || String(osId === null ? '' : osId)
           if (v.revisao) {
-            const ref = cCodInt || numOS || String(osId === null ? '' : osId)
             if (
               registrarDivergencia(
                 'os_sem_contrato',
@@ -279,8 +316,12 @@ routerAdd(
               )
             )
               divergencias++
+          } else if (ref) {
+            // esta OS agora tem vínculo: se havia divergência aberta, ela morreu
+            resolvidasOS.push(ref)
           }
         }
+        autoFechadas += fecharDivergenciasResolvidas(['os_sem_contrato'], resolvidasOS)
       } else {
         const lista = payload.conta_pagar_cadastro || []
         lidos = lista.length
@@ -323,12 +364,12 @@ routerAdd(
           $app.save(rec)
           aceitos++
 
+          const refD = integ || String(omieId === null ? '' : omieId)
           if (!v.notaFiscalId) {
-            const ref = integ || String(omieId === null ? '' : omieId)
             if (
               registrarDivergencia(
                 'despesa_sem_nf',
-                ref,
+                refD,
                 'Despesa de ' +
                   numeroOmie(bruta.valor_documento) +
                   ' sem NF vinculada: ' +
@@ -340,8 +381,11 @@ routerAdd(
               )
             )
               divergencias++
+          } else if (refD) {
+            resolvidasDespesa.push(refD)
           }
         }
+        autoFechadas += fecharDivergenciasResolvidas(['despesa_sem_nf'], resolvidasDespesa)
       }
     } catch (err) {
       exec.set('mensagem_erro', String(err).slice(0, 500))
@@ -362,6 +406,7 @@ routerAdd(
       aceitos: aceitos,
       rejeitados: lidos - aceitos,
       divergencias: divergencias,
+      divergencias_fechadas: autoFechadas,
       execucao_id: exec.id,
     })
   },
