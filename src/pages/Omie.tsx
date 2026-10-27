@@ -230,8 +230,9 @@ export const Omie: React.FC = () => {
         <Card className="border-amber-300 bg-amber-50">
           <CardContent className="pt-4 text-sm">
             <strong>{brl(painel.valorSemVinculo)}</strong> em despesas{' '}
-            <strong>não entram na margem</strong> porque não têm vínculo confiável (nem projeto da
-            NF, nem código de integração). Elas estão listadas abaixo e na fila de divergências —
+            <strong>não entram na margem</strong> porque nenhuma tem vínculo comprovado com uma nota
+            fiscal. Campo preenchido não basta: o projeto precisa apontar para uma NF que existe, e
+            o código de integração precisa bater. Elas estão listadas abaixo com o motivo exato —
             somá-las por suposição seria inventar dado.
           </CardContent>
         </Card>
@@ -323,7 +324,7 @@ export const Omie: React.FC = () => {
                           porque parece certo. Derivado do dado: projeto_omie > 0
                           significa que alguém escolheu um projeto. */}
                       {d.projeto_omie && d.projeto_omie > 0
-                        ? `projeto ${d.projeto_omie} não existe como NF (projeto preenchido errado)`
+                        ? `projeto ${d.projeto_omie} não corresponde a nenhuma NF`
                         : d.codigo_lancamento_integracao
                           ? 'código de integração não aponta para NF conhecida'
                           : 'sem projeto e sem integração — só texto na observação'}
