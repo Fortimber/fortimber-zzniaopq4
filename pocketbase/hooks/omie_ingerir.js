@@ -498,6 +498,10 @@ routerAdd(
         }
         if (jaExiste) continue
 
+        // já confirmado por humano: nem tenta recriar (o `continue` acima não
+        // pega este caso porque a consulta exclui confirmados de propósito)
+        if (achadas.length === 1 && confirmados[achadas[0].id]) continue
+
         const vr = new Record(colecaoVinculos)
         vr.set('despesa_id', rec.id)
         vr.set('numero_nf_citado', numero)
@@ -579,10 +583,12 @@ routerAdd(
       const ex = new Record(colExec)
       ex.set('metodo', 'ingerir')
       ex.set('endpoint', '/backend/v1/omie/ingerir')
-      // enums do banco: direcao = leitura|escrita ; resultado = ok|erro|parcial
-      // ('entrada' derrubava o save e o histórico ficava vazio)
+      // enums do banco (conferidos no schema):
+      //   direcao   = leitura | escrita
+      //   resultado = ok | erro | bloqueado   ← NÃO existe 'parcial'
+      // Usar valor fora do enum derrubava o save e o histórico ficava vazio.
       ex.set('direcao', 'escrita')
-      ex.set('resultado', relatorio.problemas.length > 0 ? 'parcial' : 'ok')
+      ex.set('resultado', relatorio.problemas.length > 0 ? 'erro' : 'ok')
       ex.set('registros_lidos', pedidosBrutos.length + notasBrutas.length + despesasBrutas.length)
       ex.set(
         'registros_aceitos',
