@@ -467,9 +467,12 @@ export const Faturamento: React.FC = () => {
                             className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted/40"
                           >
                             <span className="text-sm font-medium">
-                              {f.familia}
-                              <span className="text-xs text-[#617169] font-normal ml-2">
-                                {f.candidatos.length} contrato(s)
+                              {/* espaço explícito: sem ele o código e a contagem
+                                  colam ("187912 contrato(s)" em vez de
+                                  "18791 · 2 contrato(s)") */}
+                              {f.familia}{' '}
+                              <span className="text-xs text-[#617169] font-normal">
+                                · {f.candidatos.length} contrato(s)
                                 {f.m3Total != null ? ` · ${m3(f.m3Total)}` : ''}
                               </span>
                             </span>
