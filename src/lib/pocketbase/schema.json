@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-04T16:39:22.387Z",
+  "generatedAt": "2026-11-04T16:57:16.550Z",
   "collections": [
     {
       "name": "users",
@@ -412,6 +412,157 @@
           "type": "text",
           "required": false,
           "system": false
+        },
+        {
+          "name": "rom",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "volume_rom",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_rom",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "coc",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_coc_despachante",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "coc_aprovada",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "autef",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "etapa_producao",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "aguardando_producao",
+            "rom_recebido",
+            "coc_em_elaboracao",
+            "coc_aprovada",
+            "faturado"
+          ]
+        },
+        {
+          "name": "lpco_numero",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lpco_protocolo_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lpco_validade",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lpco_status",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cites_numero",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cia_maritima",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "navio",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "booking",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "container",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "bl_numero",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_embarque",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_chegada_destino",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "taxa_cambio",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_recebido_brl",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "invoice_numero",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "banco",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -421,7 +572,9 @@
         "CREATE INDEX idx_contratos_cliente ON contratos (cliente)",
         "CREATE INDEX idx_contratos_mae ON contratos (contrato_mae_id)",
         "CREATE INDEX idx_contratos_tipo ON contratos (tipo_contrato)",
-        "CREATE INDEX idx_contratos_status ON contratos (status_codigo)"
+        "CREATE INDEX idx_contratos_status ON contratos (status_codigo)",
+        "CREATE INDEX idx_contratos_etapa_prod ON contratos (etapa_producao)",
+        "CREATE INDEX idx_contratos_rom ON contratos (rom)"
       ]
     },
     {
