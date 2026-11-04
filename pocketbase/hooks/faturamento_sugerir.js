@@ -272,9 +272,16 @@ routerAdd(
     // ---------- pedidos sem vínculo ----------
     let pedidos = []
     try {
+      // ARQUIVADO NÃO VOLTA.
+      //
+      // `sugestao_rejeitada_em` é o arquivamento: alguém olhou o pedido, viu
+      // que não há contrato para ele, e decidiu não ver de novo. Sem este
+      // filtro o arquivamento era DECORATIVO — o registro ficava marcado e a
+      // fila continuava trazendo ele a cada rodada. (Aconteceu: 350 pedidos
+      // arquivados continuaram aparecendo.)
       pedidos = $app.findRecordsByFilter(
         'pedidos',
-        'contrato_id = "" && contrato_confirmado_por = ""',
+        'contrato_id = "" && contrato_confirmado_por = "" && sugestao_rejeitada_em = ""',
         '-codigo_pedido',
         limite,
         0,
