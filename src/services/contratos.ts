@@ -354,6 +354,118 @@ export async function salvarValores(contratoId: string, valores: ValorContrato[]
   }
 }
 
+/** Dados de produção/CoC de um contrato filho. */
+export interface DadosProducaoContrato {
+  rom: string
+  volume_rom: number | null
+  data_rom: string
+  coc: string
+  data_coc_despachante: string
+  coc_aprovada: boolean | null
+  autef: string
+  etapa_producao: string
+  m3_contrato: number | null
+  numero_nf: string
+  tipo_contrato: string
+}
+
+export async function carregarProducao(contratoId: string): Promise<DadosProducaoContrato> {
+  const c = (await pb.collection('contratos').getOne(contratoId)) as unknown as Record<
+    string,
+    unknown
+  >
+  return {
+    rom: String(c.rom ?? ''),
+    volume_rom: (c.volume_rom as number | null) ?? null,
+    data_rom: String(c.data_rom ?? ''),
+    coc: String(c.coc ?? ''),
+    data_coc_despachante: String(c.data_coc_despachante ?? ''),
+    coc_aprovada: (c.coc_aprovada as boolean | null) ?? null,
+    autef: String(c.autef ?? ''),
+    etapa_producao: String(c.etapa_producao ?? ''),
+    m3_contrato: (c.m3_contrato as number | null) ?? null,
+    numero_nf: String(c.numero_nf ?? ''),
+    tipo_contrato: String(c.tipo_contrato ?? ''),
+  }
+}
+
+/**
+ * Deriva a etapa do trecho produção→CoC→faturamento.
+ * Espelha `lerEtapaProducao` do núcleo (producao.ts) — a regra é pequena e
+ * precisa valer na tela também, para o botão certo aparecer.
+ */
+export function derivarEtapaProducao(d: {
+  rom?: string
+  coc?: string
+  coc_aprovada?: boolean | null
+  numero_nf?: string
+}): 'aguardando_producao' | 'rom_recebido' | 'coc_em_elaboracao' | 'coc_aprovada' | 'faturado' {
+  if (String(d.numero_nf ?? '').trim()) return 'faturado'
+  if (d.coc_aprovada === true) return 'coc_aprovada'
+  if (String(d.coc ?? '').trim()) return 'coc_em_elaboracao'
+  if (String(d.rom ?? '').trim()) return 'rom_recebido'
+  return 'aguardando_producao'
+}
+
+/** Grava o ROM (a volta do SysApp). */
+export async function registrarROM(
+  contratoId: string,
+  dados: { rom: string; volumeRom: number; dataRom: string },
+): Promise<void> {
+  if (!dados.rom.trim()) throw new Error('Informe o número do ROM.')
+  if (!(dados.volumeRom > 0)) throw new Error('Informe o volume produzido (m³).')
+  if (!dados.dataRom) throw new Error('Informe a data de recebimento do ROM.')
+
+  const c = (await pb.collection('contratos').getOne(contratoId)) as unknown as Record<
+    string,
+    unknown
+  >
+  const m3 = Number(c.m3_contrato) || 0
+  const tolerancia = Math.max(1, m3 * 0.02)
+  if (m3 > 0 && dados.volumeRom > m3 + tolerancia) {
+    throw new Error(
+      `O ROM informa ${dados.volumeRom} m³, acima dos ${m3} m³ deste contrato filho. ` +
+        'Ou o ROM é de outro contrato, ou o desdobramento está errado.',
+    )
+  }
+
+  await pb.collection('contratos').update(contratoId, {
+    rom: dados.rom.trim(),
+    volume_rom: dados.volumeRom,
+    data_rom: `${dados.dataRom} 00:00:00.000Z`,
+    etapa_producao: 'rom_recebido',
+    status_codigo: 5,
+    setor_atual: 'COC',
+  })
+}
+
+/** Grava a CoC (cadeia de custódia). */
+export async function registrarCoC(
+  contratoId: string,
+  dados: { coc: string; dataDespachante: string; autef: string; aprovada: boolean },
+): Promise<void> {
+  if (!dados.coc.trim()) throw new Error('Informe o número da CoC.')
+
+  const c = (await pb.collection('contratos').getOne(contratoId)) as unknown as Record<
+    string,
+    unknown
+  >
+  if (!String(c.rom ?? '').trim()) {
+    throw new Error('Registre o ROM antes da CoC — a cadeia de custódia é da produção.')
+  }
+
+  const etapa = dados.aprovada ? 'coc_aprovada' : 'coc_em_elaboracao'
+  await pb.collection('contratos').update(contratoId, {
+    coc: dados.coc.trim(),
+    data_coc_despachante: dados.dataDespachante ? `${dados.dataDespachante} 00:00:00.000Z` : null,
+    autef: dados.autef.trim(),
+    coc_aprovada: dados.aprovada,
+    etapa_producao: etapa,
+    status_codigo: dados.aprovada ? 11 : 5,
+    setor_atual: dados.aprovada ? 'LPCO' : 'COC',
+  })
+}
+
 /** Trilha de aprovação de um contrato. */
 export interface TrilhaContrato {
   processo_etapa: string

@@ -11,6 +11,11 @@ import {
   type ContratoDetalhe,
   type TrilhaContrato,
   type SaldoDesdobrar,
+  carregarProducao,
+  derivarEtapaProducao,
+  registrarROM,
+  registrarCoC,
+  type DadosProducaoContrato,
 } from '@/services/contratos'
 import { Input } from '@/components/ui/input'
 import { Check, Pencil, X } from 'lucide-react'
@@ -107,6 +112,74 @@ export const ContratoDetalhePage: React.FC = () => {
   const [problemasEdicao, setProblemasEdicao] = useState<string[]>([])
   const [avisosEdicao, setAvisosEdicao] = useState<string[]>([])
 
+  // ---- produção / ROM / CoC ----
+  const [producao, setProducao] = useState<DadosProducaoContrato | null>(null)
+  const [rom, setRom] = useState('')
+  const [volRom, setVolRom] = useState('')
+  const [dataRom, setDataRom] = useState('')
+  const [coc, setCoc] = useState('')
+  const [autef, setAutef] = useState('')
+  const [dataCoc, setDataCoc] = useState('')
+  const [cocAprovada, setCocAprovada] = useState(false)
+
+  const etapaProd = producao ? derivarEtapaProducao(producao) : 'aguardando_producao'
+
+  const salvarROM = async () => {
+    if (!id) return
+    setAtingindo(true)
+    setErro('')
+    try {
+      await registrarROM(id, {
+        rom,
+        volumeRom: Number(String(volRom).replace(',', '.')),
+        dataRom,
+      })
+      setAviso('ROM registrado.')
+      await carregarProducaoAgora()
+    } catch (e) {
+      setErro((e as Error).message)
+    } finally {
+      setAtingindo(false)
+    }
+  }
+
+  const salvarCoC = async () => {
+    if (!id) return
+    setAtingindo(true)
+    setErro('')
+    try {
+      await registrarCoC(id, {
+        coc,
+        dataDespachante: dataCoc,
+        autef,
+        aprovada: cocAprovada,
+      })
+      setAviso('CoC registrada.')
+      await carregarProducaoAgora()
+    } catch (e) {
+      setErro((e as Error).message)
+    } finally {
+      setAtingindo(false)
+    }
+  }
+
+  const carregarProducaoAgora = async () => {
+    if (!id) return
+    try {
+      const p = await carregarProducao(id)
+      setProducao(p)
+      setRom(p.rom)
+      setVolRom(p.volume_rom != null ? String(p.volume_rom) : '')
+      setDataRom(p.data_rom ? p.data_rom.slice(0, 10) : '')
+      setCoc(p.coc)
+      setAutef(p.autef)
+      setDataCoc(p.data_coc_despachante ? p.data_coc_despachante.slice(0, 10) : '')
+      setCocAprovada(p.coc_aprovada === true)
+    } catch {
+      /* opcional */
+    }
+  }
+
   const eu = () => String(pb.authStore.record?.email || pb.authStore.record?.name || 'operador')
   const meuPapel = () => String(pb.authStore.record?.role || '')
 
@@ -117,6 +190,7 @@ export const ContratoDetalhePage: React.FC = () => {
       setTrilha(t)
       const { saldo: s } = await carregarFilhos(id)
       setSaldo(s)
+      await carregarProducaoAgora()
     } catch {
       /* opcional */
     }
@@ -325,6 +399,171 @@ export const ContratoDetalhePage: React.FC = () => {
       {erro && (
         <Card className="border-red-300 bg-red-50">
           <CardContent className="pt-4 text-sm text-red-700">{erro}</CardContent>
+        </Card>
+      )}
+
+      {/* ---------- Produção → ROM → CoC → Faturamento ---------- */}
+      {producao && (
+        <Card className={etapaProd === 'coc_aprovada' ? 'border-[#34785A]' : ''}>
+          <CardHeader>
+            <CardTitle className="text-base">
+              Produção, ROM e CoC
+              <span className="ml-2 text-sm font-normal text-[#617169]">
+                {etapaProd === 'faturado'
+                  ? 'faturado'
+                  : etapaProd === 'coc_aprovada'
+                    ? 'pronto para faturar'
+                    : etapaProd === 'coc_em_elaboracao'
+                      ? 'CoC em elaboração'
+                      : etapaProd === 'rom_recebido'
+                        ? 'ROM recebido — falta a CoC'
+                        : 'aguardando produção (SysApp)'}
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {/* linha do tempo do trecho */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {[
+                { k: 'aguardando_producao', t: 'enviado à produção', ok: true },
+                { k: 'rom_recebido', t: 'ROM', ok: !!producao.rom },
+                { k: 'coc_em_elaboracao', t: 'CoC', ok: !!producao.coc },
+                { k: 'coc_aprovada', t: 'CoC aprovada', ok: producao.coc_aprovada === true },
+                { k: 'faturado', t: 'faturado', ok: !!producao.numero_nf },
+              ].map((e, i) => (
+                <React.Fragment key={e.k}>
+                  {i > 0 && <span className="text-[#617169]">→</span>}
+                  <span
+                    className={`px-2 py-0.5 rounded ${
+                      e.ok ? 'bg-[#34785A] text-white' : 'bg-gray-200 text-gray-600'
+                    }`}
+                  >
+                    {e.ok ? '✓ ' : ''}
+                    {e.t}
+                  </span>
+                </React.Fragment>
+              ))}
+            </div>
+
+            {/* dados registrados */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+              <div>
+                <p className="text-xs text-[#617169]">ROM</p>
+                {producao.rom || <Badge variant="outline">não informado</Badge>}
+              </div>
+              <div>
+                <p className="text-xs text-[#617169]">Volume do ROM</p>
+                {producao.volume_rom != null ? (
+                  `${fmtNum(producao.volume_rom)} m³`
+                ) : (
+                  <Badge variant="outline">—</Badge>
+                )}
+              </div>
+              <div>
+                <p className="text-xs text-[#617169]">CoC</p>
+                {producao.coc || <Badge variant="outline">não informada</Badge>}
+              </div>
+              <div>
+                <p className="text-xs text-[#617169]">CoC aprovada</p>
+                {producao.coc_aprovada === true ? (
+                  <Badge className="bg-green-100 text-green-800">aprovada</Badge>
+                ) : producao.coc_aprovada === false ? (
+                  <Badge variant="destructive">reprovada</Badge>
+                ) : (
+                  <Badge variant="outline">pendente</Badge>
+                )}
+              </div>
+            </div>
+
+            {/* ROM: o SysApp não tem API, então o registro é aqui */}
+            <div className="border rounded-lg p-3 space-y-2">
+              <p className="text-xs font-medium">
+                Registrar ROM
+                <span className="font-normal text-[#617169]">
+                  {' '}
+                  — a produção roda no SysApp; este é o registro do que ela devolveu
+                </span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <Input
+                  value={rom}
+                  onChange={(e) => setRom(e.target.value)}
+                  placeholder="Nº do ROM"
+                  className="text-sm"
+                />
+                <Input
+                  value={volRom}
+                  onChange={(e) => setVolRom(e.target.value)}
+                  placeholder="Volume (m³)"
+                  className="text-sm"
+                />
+                <Input
+                  type="date"
+                  value={dataRom}
+                  onChange={(e) => setDataRom(e.target.value)}
+                  className="text-sm"
+                />
+                <Button size="sm" onClick={() => void salvarROM()} disabled={agindo}>
+                  Salvar ROM
+                </Button>
+              </div>
+            </div>
+
+            {/* CoC: só depois do ROM */}
+            <div className="border rounded-lg p-3 space-y-2">
+              <p className="text-xs font-medium">
+                Registrar CoC
+                <span className="font-normal text-[#617169]">
+                  {' '}
+                  — o setor de CoC cria a cadeia de custódia e insere os dados do despachante
+                </span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                <Input
+                  value={coc}
+                  onChange={(e) => setCoc(e.target.value)}
+                  placeholder="Nº da CoC"
+                  className="text-sm"
+                />
+                <Input
+                  value={autef}
+                  onChange={(e) => setAutef(e.target.value)}
+                  placeholder="AUTEF"
+                  className="text-sm"
+                />
+                <Input
+                  type="date"
+                  value={dataCoc}
+                  onChange={(e) => setDataCoc(e.target.value)}
+                  className="text-sm"
+                />
+                <label className="flex items-center gap-2 text-xs text-[#617169]">
+                  <input
+                    type="checkbox"
+                    checked={cocAprovada}
+                    onChange={(e) => setCocAprovada(e.target.checked)}
+                  />
+                  cliente aprovou
+                </label>
+                <Button size="sm" onClick={() => void salvarCoC()} disabled={agindo}>
+                  Salvar CoC
+                </Button>
+              </div>
+            </div>
+
+            {/* Pronto para faturar: o aviso que liga ao Omie */}
+            {etapaProd === 'coc_aprovada' && (
+              <div className="border border-[#34785A] bg-[#F7F9F8] rounded-lg p-3">
+                <p className="text-xs font-medium text-[#1A2E28]">Pronto para faturar no Omie</p>
+                <p className="text-xs text-[#617169] mt-1">
+                  Ao criar o pedido no Omie, digite{' '}
+                  <strong className="font-mono">{c?.codigo}</strong> no campo{' '}
+                  <strong>&quot;Nº do Pedido do Cliente&quot;</strong>. É por esse código que o
+                  pedido e a nota voltam a ser ligados a este contrato.
+                </p>
+              </div>
+            )}
+          </CardContent>
         </Card>
       )}
 
