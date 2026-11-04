@@ -231,6 +231,13 @@ export const ContratoDetalhePage: React.FC = () => {
         }
         const escolhido = bruto.m3_contrato ?? bruto.quantidade_vigente ?? null
         const m3c = escolhido == null || escolhido === '' ? null : Number(escolhido)
+        // os valores por moeda são independentes das notas: se a carga do
+        // financeiro falhar, o valor contratado ainda deve aparecer
+        try {
+          setValoresContrato(await carregarValoresDoContrato(id))
+        } catch {
+          setValoresContrato([])
+        }
         setFinanceiro(
           await carregarFinanceiroDoContrato(id, Number.isFinite(m3c as number) ? m3c : null),
         )
