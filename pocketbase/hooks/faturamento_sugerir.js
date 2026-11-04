@@ -91,6 +91,104 @@ routerAdd(
         .split(/\s+/)
         .filter((p) => p.length >= 3 && !IGNORADAS[p] && !/^\d+$/.test(p))
 
+    // =====================================================================
+    // NOME DE CLIENTE — comparar por PALAVRAS, não por igualdade
+    // =====================================================================
+    //
+    // BUG REAL (04/11/2026, com os pedidos de exportação de Belém): o Omie grava
+    // "GWW Houtimport B.V." no pedido e a planilha traz "GWW HOUTIMPORT" no
+    // contrato. Comparação por igualdade normalizada dava ZERO — e eu quase
+    // concluí que a empresa só vendia no mercado nacional, quando 97 dos 300
+    // pedidos mais recentes eram exportação (GWW, A/S Global Timber, SELECT
+    // TIMBER, Van den Berg).
+    //
+    // Sufixos societários não identificam a empresa: B.V., BV, LTDA, S.A., ME,
+    // GMBH, INC, LLC, AG, SRL, "& CIE". Tirá-los e comparar o núcleo acerta
+    // muito mais.
+    const SUFIXOS = {
+      bv: 1,
+      b: 1,
+      v: 1,
+      sa: 1,
+      s: 1,
+      a: 1,
+      ltda: 1,
+      me: 1,
+      epp: 1,
+      eireli: 1,
+      gmbh: 1,
+      inc: 1,
+      llc: 1,
+      ag: 1,
+      srl: 1,
+      cie: 1,
+      company: 1,
+      co: 1,
+      corporation: 1,
+      corp: 1,
+      limited: 1,
+      ltd: 1,
+      plc: 1,
+      nv: 1,
+      ab: 1,
+      oy: 1,
+      // partículas de nome (holandês/alemão/românico): "Van den Berg" e
+      // "Berg" são a mesma empresa, e a preposição não identifica nada.
+      van: 1,
+      von: 1,
+      den: 1,
+      der: 1,
+      de: 1,
+      di: 1,
+      da: 1,
+      do: 1,
+      la: 1,
+      le: 1,
+      del: 1,
+      della: 1,
+    }
+
+    /** Núcleo do nome do cliente: palavras significativas, sem forma jurídica. */
+    const nucleoCliente = (v) =>
+      String(v == null ? '' : v)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((p) => p.length >= 2 && !SUFIXOS[p] && !/^\d+$/.test(p))
+
+    /**
+     * Diz se dois nomes são o mesmo cliente.
+     *
+     * Igualdade do núcleo, mesmas palavras em ordem diferente, ou prefixo com
+     * ao menos 2 palavras ("gww agency" ⊂ "gww agency b v").
+     *
+     * NÃO compara por uma palavra só: "gww" casaria com "gww agency" e "gww
+     * distribuidora", que são empresas diferentes do mesmo grupo. Falso
+     * positivo em cliente contamina receita — pior que não sugerir.
+     */
+    const mesmoCliente = (a, b) => {
+      const pa = nucleoCliente(a)
+      const pb = nucleoCliente(b)
+      if (pa.length === 0 || pb.length === 0) return false
+      if (pa.join(' ') === pb.join(' ')) return true
+      if (pa.slice().sort().join(' ') === pb.slice().sort().join(' ')) return true
+      const menor = pa.length <= pb.length ? pa : pb
+      const maior = pa.length <= pb.length ? pb : pa
+      if (menor.length >= 2) {
+        let prefixo = true
+        for (let i = 0; i < menor.length; i++) {
+          if (menor[i] !== maior[i]) {
+            prefixo = false
+            break
+          }
+        }
+        if (prefixo) return true
+      }
+      return false
+    }
+
     const mesmaEspecie = (a, b) => {
       const pa = palavrasDe(a)
       const pb = palavrasDe(b)
@@ -201,7 +299,7 @@ routerAdd(
       const cliP = String(pedido.cliente || '').trim()
       const cliC = String(c.cliente || '').trim()
       if (cliP && cliC) {
-        if (norm(cliP) === norm(cliC)) {
+        if (mesmoCliente(cliP, cliC)) {
           score += PESOS.cliente
           motivos.push('mesmo cliente (' + cliC + ')')
         } else {
