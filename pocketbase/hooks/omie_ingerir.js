@@ -361,10 +361,44 @@ routerAdd(
 
       const chave = tex(cab.cChaveNFe, 44)
       const pedidoCodigo = num(compl.nIdPedido)
-      const pedido = pedidoCodigo ? pedidoPorCodigo[pedidoCodigo] : null
+      let pedido = pedidoCodigo ? pedidoPorCodigo[pedidoCodigo] : null
+
+      // O PEDIDO PODE NÃO ESTAR NESTA REQUISIÇÃO.
+      //
+      // BUG REAL (04/11/2026): a ligação nota→pedido só funcionava quando o
+      // pedido vinha no MESMO corpo da requisição (`pedidoPorCodigo`, montado
+      // no laço acima). Coletando notas em lotes separados — que é o que se faz
+      // para não estourar o limite de payload — o mapa vinha vazio, e TODAS as
+      // 3.996 notas ficaram sem pedido. Só 26 ligaram, e por acidente.
+      //
+      // Correção: se não está na memória, busca no BANCO por
+      // `codigo_pedido = nIdPedido`. O nIdPedido do Omie é exatamente a chave
+      // que gravamos em `codigo_pedido`.
+      if (pedidoCodigo && !pedido) {
+        try {
+          const achado = $app.findFirstRecordByFilter('pedidos', 'codigo_pedido = {:c}', {
+            c: pedidoCodigo,
+          })
+          if (achado) {
+            pedido = {
+              id: achado.id,
+              sequencial: achado.getString('sequencial'),
+              contrato: achado.getString('contrato_codigo'),
+              linha: achado.getString('linha_negocio'),
+              numero: achado.getString('numero_pedido'),
+            }
+          }
+        } catch (e) {
+          pedido = null
+        }
+      }
       if (pedidoCodigo && !pedido) {
         relatorio.problemas.push(
-          'nota ' + numero + ': nIdPedido ' + pedidoCodigo + ' não veio na mesma execução',
+          'nota ' +
+            numero +
+            ': nIdPedido ' +
+            pedidoCodigo +
+            ' não existe no banco nem veio nesta execução',
         )
       }
       if (!pedidoCodigo) {
