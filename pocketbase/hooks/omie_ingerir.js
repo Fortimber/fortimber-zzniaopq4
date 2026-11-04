@@ -1,414 +1,594 @@
-// F2 — hook de leitura do Omie (SPEC-F2-01 v5)
+// F2 — Passo 3/4/5: ingestão do Omie para o banco (SPEC-F2-01 v6).
+//
 // POST /backend/v1/omie/ingerir
-//   body: { recurso: 'os'|'contaspagar', payload: {...}, associacoes?: { cCodIntOS: codigoContrato } }
-// Recebe o payload CRU de uma resposta da API Omie (ListarOS / ListarContasPagar),
-// classifica o vínculo e grava no modelo canônico. NÃO chama a API Omie:
-// a chamada HTTP é do coletor (server-side, com app_key/app_secret em secret).
-// Acesso: operador/admin. Cada execução deixa trilha em execucoes_omie.
+// Body: { pedidos: [...], notas: [...], despesas: [...] }
 //
-// REGRAS DA v5 (núcleo de work/fortimber-domain/omie.ts + ingestao.ts):
-//   1. cNumContrato (convenção de processo) que corresponda a contrato conhecido
-//   2. cCodIntOS que siga a NOSSA convenção CTR-<codigo>-NF<seq>
-//   3. associação confirmada por humano (body.associacoes) ou já persistida
-//   4. senão → sem_vinculo + fila de divergências
-// Despesa→NF: projeto (>0) → código de integração → NUNCA texto livre.
-// 0 e negativo NÃO são IDs válidos (a API Omie manda 0 quando não informado).
+// Recebe os payloads CRUS da API do Omie e grava no modelo v6. A lógica pura
+// vive em `ingestao6.ts` (109 provas) — este hook é a porta, não o cérebro.
 //
-// DIVERGÊNCIA É IDEMPOTENTE: reingerir o mesmo lote não cria outra linha para o
-// mesmo problema (referência + origem) — senão a fila infla a cada coleta.
-//
-// NOTA TÉCNICA (PocketBase JSVM): callbacks rodam em pools de VM separados do
-// escopo do arquivo — funções declaradas no topo NÃO existem em runtime.
+// GARANTIAS:
+//  1. Idempotência: reingerir não duplica (pedido+sequencial, nIdNF, código Omie).
+//  2. O que uma pessoa confirmou NUNCA é reescrito pela ingestão.
+//  3. Nada inventado: campo ausente fica vazio e aparece como pendência.
+//  4. Papel: operador/admin ingerem; leitor não.
 routerAdd(
   'POST',
   '/backend/v1/omie/ingerir',
   (e) => {
-    function normalizarCodigo(v) {
-      return String(v === null || v === undefined ? '' : v)
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toUpperCase()
-        .replace(/[^A-Z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-    }
-    function dataOmieParaISO(v) {
-      if (v === null || v === undefined || v === '') return null
-      const s = String(v).trim()
-      const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s)
-      let iso = null
-      if (br) iso = br[3] + '-' + br[2] + '-' + br[1]
-      else if (/^\d{4}-\d{2}-\d{2}$/.test(s)) iso = s
-      if (!iso) return null
-      const d = new Date(iso + 'T00:00:00Z')
-      if (isNaN(d.getTime())) return null
-      return d.toISOString().slice(0, 10) === iso ? iso : null
-    }
-    function numeroOmie(v) {
-      if (v === null || v === undefined || v === '') return null
-      const n = Number(v)
-      return isFinite(n) ? n : null
-    }
-    // Zero e negativo = ausente (armadilha real: a API manda 0 quando não informado)
-    function idValido(v) {
-      const n = numeroOmie(v)
-      return n !== null && n > 0 ? n : null
-    }
-    function simNao(v) {
-      return (
-        String(v === null || v === undefined ? '' : v)
-          .trim()
-          .toUpperCase() === 'S'
-      )
-    }
-    function statusDespesaOmie(v) {
-      const s = String(v === null || v === undefined ? '' : v)
-        .trim()
-        .toUpperCase()
-      if (s === 'PAGO' || s === 'LIQUIDADO' || s === 'RECEBIDO') return 'pago'
-      if (s === 'PAGTO_PARCIAL') return 'parcial'
-      if (s === 'CANCELADO') return 'cancelado'
-      if (s === 'ATRASADO') return 'atrasado'
-      return 'emaberto'
-    }
-    function contratoDaChave(chave, contratosConhecidos) {
-      const m = /^CTR-(.+)-NF\d+$/.exec(String(chave || '').toUpperCase())
-      if (!m) return null
-      const codigo = normalizarCodigo(m[1])
-      return contratosConhecidos.indexOf(codigo) >= 0 ? codigo : null
-    }
-    function vincularOS(cNumContrato, cCodIntOS, associacoes, contratosConhecidos) {
-      const porConvencao = cNumContrato ? normalizarCodigo(cNumContrato) : ''
-      if (porConvencao && contratosConhecidos.indexOf(porConvencao) >= 0) {
-        return { estado: 'convencao', codigoContrato: porConvencao, motivo: '', revisao: false }
-      }
-      const porChave = contratoDaChave(cCodIntOS, contratosConhecidos)
-      if (porChave) {
-        return {
-          estado: 'convencao',
-          codigoContrato: porChave,
-          motivo: 'chave de integração CTR-<contrato>-NF<seq>',
-          revisao: false,
-        }
-      }
-      if (cCodIntOS && associacoes[cCodIntOS]) {
-        return {
-          estado: 'associado',
-          codigoContrato: associacoes[cCodIntOS],
-          motivo: 'associação confirmada manualmente',
-          revisao: false,
-        }
-      }
-      return {
-        estado: 'sem_vinculo',
-        codigoContrato: null,
-        motivo: cNumContrato
-          ? 'cNumContrato "' + cNumContrato + '" não corresponde a contrato conhecido'
-          : 'OS criada sem a convenção de cNumContrato',
-        revisao: true,
-      }
-    }
-    function vincularDespesa(codigoProjeto, integ, projetos) {
-      const idProjeto = idValido(codigoProjeto)
-      if (idProjeto !== null) {
-        for (const p of projetos) {
-          if (p.codigo === idProjeto)
-            return { origem: 'projeto', notaFiscalId: p.notaFiscalId, motivo: '' }
-        }
-        return {
-          origem: 'texto_nao_confiavel',
-          notaFiscalId: null,
-          motivo: 'projeto ' + idProjeto + ' não corresponde a NF conhecida',
-        }
-      }
-      const m = /^NF-([^/]+)\/CTR-([^/]+)/.exec(integ || '')
-      if (m) {
-        for (const p of projetos) {
-          if (p.codInt.indexOf('NF-' + m[1]) >= 0)
-            return { origem: 'integracao', notaFiscalId: p.notaFiscalId, motivo: '' }
-        }
-      }
-      return {
-        origem: 'texto_nao_confiavel',
-        notaFiscalId: null,
-        motivo: 'sem projeto e sem código de integração — apenas texto livre na observação',
-      }
-    }
-    // Divergência idempotente: mesma origem + mesma referência ainda aberta → não duplica.
-    function registrarDivergencia(origem, referencia, descricao, valor) {
-      try {
-        const existentes = $app.findRecordsByFilter(
-          'divergencias',
-          'origem = {:o} && referencia = {:r} && estado != "resolvida" && estado != "ignorada"',
-          '',
-          1,
-          0,
-          { o: origem, r: referencia },
-        )
-        if (existentes.length > 0) return false
-      } catch (_) {}
-      const dvCol = $app.findCollectionByNameOrId('divergencias')
-      const dv = new Record(dvCol)
-      dv.set('origem', origem)
-      dv.set('referencia', referencia)
-      dv.set('descricao', descricao)
-      dv.set('estado', 'aberta')
-      dv.set('valor_envolvido', valor)
-      $app.save(dv)
-      return true
-    }
-    // Fecha automaticamente as divergências que ESTA coleta resolveu. Sem isso a
-    // fila fica mentindo: aponta problema que já não existe (ex.: OS que ganhou
-    // vínculo depois, despesa que ganhou projeto). A trilha fica com o motivo.
-    function fecharDivergenciasResolvidas(origens, referenciasResolvidas) {
-      let fechadas = 0
-      try {
-        for (const origem of origens) {
-          const abertas = $app.findRecordsByFilter(
-            'divergencias',
-            'origem = {:o} && estado != "resolvida" && estado != "ignorada"',
-            '',
-            200,
-            0,
-            { o: origem },
-          )
-          for (const dv of abertas) {
-            const ref = dv.getString('referencia')
-            if (referenciasResolvidas.indexOf(ref) < 0) continue
-            dv.set('estado', 'resolvida')
-            dv.set(
-              'resolucao',
-              'resolvida automaticamente: vínculo estabelecido na coleta de ' +
-                new DateTime().string().slice(0, 10),
-            )
-            dv.set('resolvido_por', 'conector-omie')
-            dv.set('resolvido_em', new DateTime().string())
-            $app.save(dv)
-            fechadas++
-          }
-        }
-      } catch (_) {}
-      return fechadas
-    }
-
-    // ---- autorização (matriz F1-T06) ----
+    // ---------- papel (mesma matriz da F1-T06) ----------
     const auth = e.auth
-    if (!auth) return e.forbiddenError('Autenticação obrigatória.')
-    const role = auth.getString('role')
+    const role = auth ? auth.getString('role') : ''
     if (role !== 'operador' && role !== 'admin') {
-      $app.logger().warn('acesso negado: ingestão Omie', 'ator', auth.id, 'papel', role)
+      if (auth) $app.logger().warn('omie: acesso negado', 'ator', auth.id, 'papel', role)
       return e.forbiddenError('Acesso restrito a operadores autorizados.')
     }
 
     const body = e.requestInfo().body || {}
-    const recurso = String(body.recurso || '')
-    const payload = body.payload || null
-    if (!payload) return e.badRequestError('payload obrigatório')
-    if (recurso !== 'os' && recurso !== 'contaspagar')
-      return e.badRequestError("recurso deve ser 'os' ou 'contaspagar'")
+    const pedidosBrutos = body.pedidos || []
+    const notasBrutas = body.notas || []
+    const despesasBrutas = body.despesas || []
 
-    const execCol = $app.findCollectionByNameOrId('execucoes_omie')
-    const exec = new Record(execCol)
-    exec.set('metodo', recurso === 'os' ? 'ListarOS' : 'ListarContasPagar')
-    exec.set('endpoint', recurso === 'os' ? '/servicos/os/' : '/financas/contapagar/')
-    exec.set('direcao', 'leitura')
-    exec.set('iniciado_em', new DateTime().string())
-    exec.set('resultado', 'ok')
-
-    const projetos = []
-    for (const p of $app.findRecordsByFilter('projetos_omie', '', '', 500, 0)) {
-      projetos.push({
-        codigo: p.getInt('codigo'),
-        codInt: p.getString('cod_int'),
-        notaFiscalId: p.getString('nota_fiscal_id'),
-      })
+    const relatorio = {
+      pedidos: { criados: 0, atualizados: 0, rejeitados: 0 },
+      notas: { criadas: 0, atualizadas: 0, sem_pedido: 0 },
+      despesas: { criadas: 0, atualizadas: 0, com_campo_fiscal: 0 },
+      vinculos: { sugeridos: 0, divergentes: 0, preservados: 0 },
+      problemas: [],
     }
 
-    let lidos = 0
-    let aceitos = 0
-    let divergencias = 0
-    let autoFechadas = 0
-    // referências que ESTA coleta resolveu (por recurso)
-    const resolvidasOS = []
-    const resolvidasDespesa = []
+    // =====================================================================
+    // conversores (espelham ingestao6.ts — hook não importa TS)
+    // =====================================================================
+    const num = (v) => {
+      if (v == null) return null
+      if (typeof v === 'number') return isFinite(v) ? v : null
+      const s = String(v).trim()
+      if (!s) return null
+      const limpo = s.indexOf(',') >= 0 ? s.replace(/\./g, '').replace(',', '.') : s
+      const n = Number(limpo)
+      return isFinite(n) ? n : null
+    }
 
-    try {
-      if (recurso === 'os') {
-        const contratosConhecidos = []
-        for (const c of $app.findRecordsByFilter('contratos', '', '', 500, 0)) {
-          contratosConhecidos.push(normalizarCodigo(c.getString('codigo')))
-        }
+    const tex = (v, lim) => {
+      const s = v == null ? '' : String(v).trim()
+      return lim && s.length > lim ? s.slice(0, lim) : s
+    }
 
-        const associacoes = {}
-        const recebidas = body.associacoes || {}
-        for (const k in recebidas) associacoes[String(k)] = normalizarCodigo(recebidas[k])
-        for (const nf of $app.findRecordsByFilter(
-          'notas_fiscais',
-          'codigo_integracao_os != "" && contrato_id != ""',
-          '',
-          500,
-          0,
-        )) {
-          const chave = nf.getString('codigo_integracao_os')
-          if (!chave) continue
-          try {
-            const c = $app.findRecordById('contratos', nf.getString('contrato_id'))
-            associacoes[chave] = normalizarCodigo(c.getString('codigo'))
-          } catch (_) {}
-        }
-
-        const nfCol = $app.findCollectionByNameOrId('notas_fiscais')
-        const lista = payload.os_cadastro || []
-        lidos = lista.length
-
-        for (const bruta of lista) {
-          const cab = bruta.Cabecalho || {}
-          const inf = bruta.InformacoesAdicionais || {}
-          const osId = idValido(cab.nCodOS)
-          const numOS = String(cab.cNumOS || '')
-          const cCodInt = String(cab.cCodIntOS || '')
-          const v = vincularOS(
-            inf.cNumContrato === undefined ? null : inf.cNumContrato,
-            cCodInt,
-            associacoes,
-            contratosConhecidos,
-          )
-
-          let rec = null
-          if (osId !== null) {
-            try {
-              rec = $app.findFirstRecordByData('notas_fiscais', 'os_omie', osId)
-            } catch (_) {
-              rec = null
-            }
-          }
-          if (!rec) rec = new Record(nfCol)
-
-          if (osId !== null) rec.set('os_omie', osId)
-          rec.set('numero_os', numOS || String(osId === null ? '' : osId))
-          rec.set('codigo_integracao_os', cCodInt)
-          rec.set('valor', numeroOmie(cab.nValorTotal))
-          rec.set('data_emissao', dataOmieParaISO(cab.dDtFat))
-          rec.set('status', simNao(cab.cFaturada) ? 'emitida' : 'pendente')
-          rec.set('projeto_omie', idValido(inf.nCodProj))
-          rec.set('vinculo_os', v.estado)
-          rec.set('motivo_vinculo', v.motivo)
-
-          if (v.codigoContrato) {
-            try {
-              const contrato = $app.findFirstRecordByFilter('contratos', 'codigo = {:c}', {
-                c: v.codigoContrato,
-              })
-              rec.set('contrato_id', contrato.id)
-            } catch (_) {}
-          }
-
-          $app.save(rec)
-          aceitos++
-
-          const ref = cCodInt || numOS || String(osId === null ? '' : osId)
-          if (v.revisao) {
-            if (
-              registrarDivergencia(
-                'os_sem_contrato',
-                ref,
-                'OS ' + (numOS || osId) + ' sem vínculo com contrato: ' + v.motivo,
-                numeroOmie(cab.nValorTotal),
-              )
-            )
-              divergencias++
-          } else if (ref) {
-            // esta OS agora tem vínculo: se havia divergência aberta, ela morreu
-            resolvidasOS.push(ref)
-          }
-        }
-        autoFechadas += fecharDivergenciasResolvidas(['os_sem_contrato'], resolvidasOS)
-      } else {
-        const lista = payload.conta_pagar_cadastro || []
-        lidos = lista.length
-        const despCol = $app.findCollectionByNameOrId('despesas')
-
-        for (const bruta of lista) {
-          const omieId = idValido(bruta.codigo_lancamento_omie)
-          const integ = String(bruta.codigo_lancamento_integracao || '')
-          const v = vincularDespesa(bruta.codigo_projeto, integ, projetos)
-
-          let rec = null
-          if (omieId !== null) {
-            try {
-              rec = $app.findFirstRecordByData('despesas', 'codigo_lancamento_omie', omieId)
-            } catch (_) {
-              rec = null
-            }
-          }
-          if (!rec) rec = new Record(despCol)
-
-          if (omieId !== null) rec.set('codigo_lancamento_omie', omieId)
-          rec.set('codigo_lancamento_integracao', integ)
-          rec.set('valor', numeroOmie(bruta.valor_documento))
-          rec.set('vencimento', dataOmieParaISO(bruta.data_vencimento))
-          rec.set('data_pagamento', dataOmieParaISO(bruta.data_pagamento))
-          rec.set('status', statusDespesaOmie(bruta.status_titulo))
-          rec.set('fornecedor_omie', idValido(bruta.codigo_cliente_fornecedor))
-          rec.set('categoria_omie', String(bruta.codigo_categoria || ''))
-          rec.set('projeto_omie', idValido(bruta.codigo_projeto))
-          rec.set('origem_vinculo', v.origem)
-          rec.set('observacao_original', String(bruta.observacao || ''))
-
-          if (v.notaFiscalId) {
-            try {
-              const nf = $app.findRecordById('notas_fiscais', v.notaFiscalId)
-              rec.set('nota_fiscal_id', nf.id)
-            } catch (_) {}
-          }
-
-          $app.save(rec)
-          aceitos++
-
-          const refD = integ || String(omieId === null ? '' : omieId)
-          if (!v.notaFiscalId) {
-            if (
-              registrarDivergencia(
-                'despesa_sem_nf',
-                refD,
-                'Despesa de ' +
-                  numeroOmie(bruta.valor_documento) +
-                  ' sem NF vinculada: ' +
-                  v.motivo +
-                  (bruta.observacao
-                    ? ' — observação: "' + String(bruta.observacao).slice(0, 120) + '"'
-                    : ''),
-                numeroOmie(bruta.valor_documento),
-              )
-            )
-              divergencias++
-          } else if (refD) {
-            resolvidasDespesa.push(refD)
-          }
-        }
-        autoFechadas += fecharDivergenciasResolvidas(['despesa_sem_nf'], resolvidasDespesa)
+    const dataISO = (v) => {
+      if (v == null) return null
+      const s = String(v).trim()
+      if (!s) return null
+      const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(s)
+      if (iso) return iso[1] + '-' + iso[2] + '-' + iso[3]
+      const br = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(s)
+      if (br) {
+        const d = Number(br[1])
+        const m = Number(br[2])
+        if (m < 1 || m > 12 || d < 1 || d > 31) return null
+        return br[3] + '-' + (m < 10 ? '0' : '') + m + '-' + (d < 10 ? '0' : '') + d
       }
-    } catch (err) {
-      exec.set('mensagem_erro', String(err).slice(0, 500))
-      exec.set('resultado', 'erro')
-      $app.logger().error('omie: falha na ingestão', 'error', String(err))
+      return null
     }
 
-    exec.set('finalizado_em', new DateTime().string())
-    exec.set('registros_lidos', lidos)
-    exec.set('registros_aceitos', aceitos)
-    exec.set('registros_rejeitados', lidos - aceitos)
-    $app.save(exec)
+    const dataHoraISO = (v) => {
+      const dia = dataISO(v)
+      if (!dia) return null
+      const h = /(\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(v || ''))
+      return h
+        ? dia + 'T' + h[1] + ':' + h[2] + ':' + (h[3] || '00') + '.000Z'
+        : dia + 'T00:00:00.000Z'
+    }
 
-    return e.json(200, {
-      ok: exec.getString('resultado') === 'ok',
-      recurso: recurso,
-      lidos: lidos,
-      aceitos: aceitos,
-      rejeitados: lidos - aceitos,
-      divergencias: divergencias,
-      divergencias_fechadas: autoFechadas,
-      execucao_id: exec.id,
-    })
+    const simNao = (v) => {
+      const s = String(v == null ? '' : v)
+        .trim()
+        .toUpperCase()
+      if (s === 'S') return true
+      if (s === 'N') return false
+      return null
+    }
+
+    const statusDespesa = (v) => {
+      const s = String(v == null ? '' : v)
+        .trim()
+        .toUpperCase()
+      if (s === 'PAGO' || s === 'LIQUIDADO' || s === 'RECEBIDO') return 'pago'
+      if (s === 'PAGTO_PARCIAL' || s === 'PARCIAL') return 'parcial'
+      if (s === 'CANCELADO' || s === 'CANCELADA') return 'cancelado'
+      if (s === 'ATRASADO') return 'atrasado'
+      return 'emaberto' // desconhecido NUNCA vira pago
+    }
+
+    // =====================================================================
+    // 1. PEDIDOS (a âncora)
+    // =====================================================================
+    const colecaoPedidos = $app.findCollectionByNameOrId('pedidos')
+    const pedidoPorCodigo = {}
+
+    for (let i = 0; i < pedidosBrutos.length; i++) {
+      const bruto = pedidosBrutos[i] || {}
+      const cab = bruto.cabecalho || {}
+      const infAd = bruto.informacoes_adicionais || {}
+      const infCad = bruto.infCad || bruto.infoCadastro || {}
+
+      const codigo = num(cab.codigo_pedido)
+      if (!codigo || codigo <= 0) {
+        relatorio.pedidos.rejeitados++
+        relatorio.problemas.push('pedido sem codigo_pedido (posição ' + i + ') — sem identidade')
+        continue
+      }
+      const sequencial = tex(cab.sequencial, 4)
+
+      // CONTRATO: numero_pedido_cliente. numero_contrato é reserva, com aviso.
+      let contrato = tex(infAd.numero_pedido_cliente, 30)
+      if (!contrato) {
+        const reserva = tex(infAd.numero_contrato, 20)
+        if (reserva) {
+          contrato = reserva
+          relatorio.problemas.push(
+            'pedido ' + codigo + ': contrato veio em numero_contrato (fora do padrão deles)',
+          )
+        } else {
+          relatorio.problemas.push('pedido ' + codigo + ': sem Nº do Pedido do Cliente')
+        }
+      }
+
+      let existente = null
+      try {
+        existente = $app.findFirstRecordByFilter(
+          'pedidos',
+          'codigo_pedido = {:c} && sequencial = {:s}',
+          { c: codigo, s: sequencial },
+        )
+      } catch (_) {
+        existente = null
+      }
+
+      const rec = existente || new Record(colecaoPedidos)
+      const novo = !existente
+
+      rec.set('codigo_pedido', codigo)
+      rec.set('sequencial', sequencial)
+      rec.set('numero_pedido', tex(cab.numero_pedido, 15))
+      rec.set('codigo_pedido_integracao', tex(cab.codigo_pedido_integracao, 60))
+      rec.set('contrato_codigo', contrato)
+      rec.set('linha_negocio', tex(infAd.codProj || infCad.codProj, 120))
+      rec.set('categoria_receita', tex(infAd.codigo_categoria || infCad.codigo_categoria, 120))
+      rec.set('etapa', tex(cab.etapa || infCad.etapa, 4))
+      rec.set('status_pedido', tex(cab.status_pedido, 20).toUpperCase())
+      const fat = simNao(infCad.faturado || cab.faturado)
+      if (fat !== null) rec.set('faturado', fat)
+      const dFat = dataHoraISO(infCad.dFat)
+      if (dFat) rec.set('data_faturamento', dFat)
+      const vt = num(cab.valor_total_pedido || infAd.valor_total_pedido)
+      if (vt !== null) rec.set('valor_total', vt)
+      rec.set('cliente_nome', tex(infCad.nome_fantasia || infAd.nome_fantasia, 200))
+      const cc = num(cab.codigo_cliente)
+      if (cc !== null) rec.set('cliente_codigo', cc)
+
+      // liga ao contrato já cadastrado, se existir
+      if (contrato) {
+        try {
+          const ctr = $app.findFirstRecordByFilter('contratos', 'codigo = {:c}', { c: contrato })
+          rec.set('contrato_id', ctr.id)
+        } catch (_) {
+          // contrato ainda não cadastrado: o código fica gravado
+        }
+      }
+
+      try {
+        $app.save(rec)
+        pedidoPorCodigo[codigo] = {
+          id: rec.id,
+          sequencial: sequencial,
+          contrato: contrato,
+          linha: tex(infAd.codProj || infCad.codProj, 120),
+          numero: tex(cab.numero_pedido, 15),
+        }
+        if (novo) relatorio.pedidos.criados++
+        else relatorio.pedidos.atualizados++
+      } catch (err) {
+        relatorio.pedidos.rejeitados++
+        relatorio.problemas.push('pedido ' + codigo + ': ' + String(err).slice(0, 120))
+      }
+    }
+
+    // =====================================================================
+    // 2. NOTAS (herdam contrato e linha do PEDIDO)
+    // =====================================================================
+    const colecaoNotas = $app.findCollectionByNameOrId('notas_fiscais')
+
+    for (let i = 0; i < notasBrutas.length; i++) {
+      const bruto = notasBrutas[i] || {}
+      const cab = bruto.cabec_res || {}
+      const compl = bruto.compl || {}
+      const totais = bruto.totais || {}
+
+      const nIdNf = num(cab.nIdNF || compl.nIdNF)
+      const numero = tex(cab.cNumNF, 15)
+      if (!numero && !nIdNf) {
+        relatorio.problemas.push('nota sem número nem nIdNF (posição ' + i + ') — descartada')
+        continue
+      }
+
+      const chave = tex(cab.cChaveNFe, 44)
+      const pedidoCodigo = num(compl.nIdPedido)
+      const pedido = pedidoCodigo ? pedidoPorCodigo[pedidoCodigo] : null
+      if (pedidoCodigo && !pedido) {
+        relatorio.problemas.push(
+          'nota ' + numero + ': nIdPedido ' + pedidoCodigo + ' não veio na mesma execução',
+        )
+      }
+      if (!pedidoCodigo) {
+        relatorio.notas.sem_pedido++
+        relatorio.problemas.push('nota ' + numero + ': sem nIdPedido — receita fora de contrato')
+      }
+
+      let existente = null
+      try {
+        if (chave && chave.length === 44) {
+          existente = $app.findFirstRecordByFilter('notas_fiscais', 'chave_nfe = {:c}', {
+            c: chave,
+          })
+        } else if (nIdNf) {
+          existente = $app.findFirstRecordByFilter('notas_fiscais', 'n_id_nf = {:n}', { n: nIdNf })
+        } else {
+          existente = $app.findFirstRecordByFilter(
+            'notas_fiscais',
+            'numero_nf = {:n} && serie = {:s}',
+            { n: numero, s: tex(cab.cSerieNF, 6) },
+          )
+        }
+      } catch (_) {
+        existente = null
+      }
+
+      const rec = existente || new Record(colecaoNotas)
+      const novo = !existente
+
+      if (nIdNf !== null) rec.set('n_id_nf', nIdNf)
+      rec.set('numero_nf', numero)
+      rec.set('serie', tex(cab.cSerieNF, 6))
+      if (chave) rec.set('chave_nfe', chave)
+      const valor = num(totais.vNF)
+      if (valor !== null) rec.set('valor', valor)
+      const liq = num(totais.vLiq)
+      if (liq !== null) rec.set('valor_liquido', liq)
+      const dEmi = dataISO(cab.dEmi)
+      if (dEmi) rec.set('data_emissao', dEmi + ' 00:00:00.000Z')
+      rec.set('status', tex(cab.cStatus, 20).toLowerCase())
+
+      if (pedido) {
+        rec.set('pedido_id', pedido.id)
+        rec.set('sequencial', pedido.sequencial)
+        rec.set('contrato_codigo', pedido.contrato)
+        rec.set('linha_negocio', pedido.linha)
+        rec.set('pedido_numero', pedido.numero)
+      }
+
+      try {
+        $app.save(rec)
+        if (novo) relatorio.notas.criadas++
+        else relatorio.notas.atualizadas++
+      } catch (err) {
+        relatorio.problemas.push('nota ' + numero + ': ' + String(err).slice(0, 120))
+      }
+    }
+
+    // =====================================================================
+    // 3. DESPESAS + ANÁLISE DE VÍNCULO (regra A)
+    // =====================================================================
+    const colecaoDespesas = $app.findCollectionByNameOrId('despesas')
+    const colecaoVinculos = $app.findCollectionByNameOrId('despesa_notas')
+
+    const notaPorNumero = {}
+    const todasNotas = $app.findRecordsByFilter('notas_fiscais', '', '', 2000, 0)
+    for (let i = 0; i < todasNotas.length; i++) {
+      const n = todasNotas[i]
+      const nnn = parseInt(String(n.get('numero_nf') || '').replace(/[^0-9]/g, ''), 10)
+      if (!nnn) continue
+      if (!notaPorNumero[nnn]) notaPorNumero[nnn] = []
+      notaPorNumero[nnn].push(n)
+    }
+
+    const clientePorPedido = {}
+    const todosPedidos = $app.findRecordsByFilter('pedidos', '', '', 2000, 0)
+    for (let i = 0; i < todosPedidos.length; i++) {
+      const p = todosPedidos[i]
+      clientePorPedido[p.id] = tex(p.get('cliente_nome'), 200)
+    }
+
+    const projetoDespesaPorCodigo = {}
+    const projsDespesa = $app.findRecordsByFilter('projetos_omie', 'escopo = "despesa"', '', 500, 0)
+    for (let i = 0; i < projsDespesa.length; i++) {
+      const p = projsDespesa[i]
+      projetoDespesaPorCodigo[Number(p.get('codigo'))] = tex(p.get('nome'), 120)
+    }
+
+    const normNome = (s) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Za-z0-9]/g, '')
+        .toUpperCase()
+
+    const numsDoCampo = (v) => {
+      const out = []
+      const re = /[0-9]{3,9}/g
+      const s = String(v || '')
+      let m
+      while ((m = re.exec(s)) !== null) {
+        const n = parseInt(m[0], 10)
+        if (n > 0 && out.indexOf(n) < 0) out.push(n)
+      }
+      return out
+    }
+
+    const numsDoTexto = (obs) => {
+      const t = String(obs || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase()
+      const out = []
+      const pref = /(?:NFS|NFE|NF)\s*[:.]?\s*([0-9]{3,9})\b/g
+      let m
+      while ((m = pref.exec(t)) !== null) {
+        const n = parseInt(m[1], 10)
+        if (n > 0 && out.indexOf(n) < 0) out.push(n)
+        const jan = t.slice(m.index + m[0].length, m.index + m[0].length + 30)
+        const solto = /(?<![\d/])([0-9]{3,9})(?![\d/])/g
+        let m2
+        while ((m2 = solto.exec(jan)) !== null) {
+          const n2 = parseInt(m2[1], 10)
+          if (n2 >= 100 && out.indexOf(n2) < 0) out.push(n2)
+          if (out.length >= 10) break
+        }
+        if (out.length >= 10) break
+      }
+      return out
+    }
+
+    for (let i = 0; i < despesasBrutas.length; i++) {
+      const bruto = despesasBrutas[i] || {}
+      const omieId = num(bruto.codigo_lancamento_omie)
+      const integracao = tex(bruto.codigo_lancamento_integracao, 60)
+      if (!omieId && !integracao) {
+        relatorio.problemas.push('despesa sem código Omie nem integração (posição ' + i + ')')
+        continue
+      }
+
+      let existente = null
+      try {
+        if (omieId) {
+          existente = $app.findFirstRecordByFilter('despesas', 'codigo_lancamento_omie = {:c}', {
+            c: omieId,
+          })
+        } else {
+          existente = $app.findFirstRecordByFilter(
+            'despesas',
+            'codigo_lancamento_integracao = {:c}',
+            {
+              c: integracao,
+            },
+          )
+        }
+      } catch (_) {
+        existente = null
+      }
+
+      const rec = existente || new Record(colecaoDespesas)
+      const novo = !existente
+
+      if (omieId !== null) rec.set('codigo_lancamento_omie', omieId)
+      rec.set('codigo_lancamento_integracao', integracao)
+      const v = num(bruto.valor_documento)
+      if (v !== null) rec.set('valor', v)
+      const venc = dataISO(bruto.data_vencimento)
+      if (venc) rec.set('vencimento', venc + ' 00:00:00.000Z')
+      const pag = dataISO(bruto.data_pagamento)
+      if (pag) rec.set('data_pagamento', pag + ' 00:00:00.000Z')
+      rec.set('status', statusDespesa(bruto.status_titulo))
+      const forn = num(bruto.codigo_cliente_fornecedor)
+      if (forn !== null) rec.set('fornecedor_omie', forn)
+      rec.set('categoria_omie', tex(bruto.codigo_categoria, 120))
+      rec.set('observacao_original', tex(bruto.observacao))
+      rec.set('numero_documento_fiscal', tex(bruto.numero_documento_fiscal, 20))
+      rec.set('numero_documento', tex(bruto.numero_documento, 20))
+
+      const codProj = num(bruto.codigo_projeto)
+      if (codProj !== null) {
+        const tipo = projetoDespesaPorCodigo[codProj]
+        if (tipo) rec.set('tipo_projeto_despesa', tipo)
+        else {
+          relatorio.problemas.push(
+            'despesa ' +
+              (omieId || integracao) +
+              ': projeto ' +
+              codProj +
+              ' não é tipo de despesa conhecido',
+          )
+        }
+      }
+
+      try {
+        $app.save(rec)
+        if (novo) relatorio.despesas.criadas++
+        else relatorio.despesas.atualizados++
+      } catch (err) {
+        relatorio.problemas.push(
+          'despesa ' + (omieId || integracao) + ': ' + String(err).slice(0, 120),
+        )
+        continue
+      }
+
+      // ---------- análise do vínculo ----------
+      const obs = tex(bruto.observacao)
+      const campo = tex(bruto.numero_documento_fiscal, 20)
+      const doCampo = numsDoCampo(campo)
+      const usaCampo = doCampo.length > 0
+      const numeros = usaCampo ? doCampo : numsDoTexto(obs)
+      const criterio = usaCampo ? 'documento_fiscal' : 'texto'
+      if (usaCampo) relatorio.despesas.com_campo_fiscal++
+
+      // preserva o que humano assinou
+      const antigos = $app.findRecordsByFilter('despesa_notas', 'despesa_id = {:d}', '', 100, 0, {
+        d: rec.id,
+      })
+      const confirmados = {}
+      for (let j = 0; j < antigos.length; j++) {
+        const a = antigos[j]
+        const nfId = a.getString('nota_fiscal_id')
+        if (a.getString('estado') === 'confirmado' && a.getString('confirmado_por') && nfId) {
+          confirmados[nfId] = true
+          relatorio.vinculos.preservados++
+        } else {
+          $app.delete(a)
+        }
+      }
+
+      if (numeros.length === 0) {
+        const t = String(obs).toUpperCase()
+        const soFat = /\bFAT\b/.test(t) && !/\bNF/.test(t)
+        const cortado = /\bN(?:FS|FE|F)?\s*\.{2,}\s*$/.test(t.trim())
+        const vr = new Record(colecaoVinculos)
+        vr.set('despesa_id', rec.id)
+        vr.set('estado', soFat || cortado ? 'indeterminado' : 'sem_vinculo')
+        vr.set('criterio', 'texto')
+        vr.set('trecho', String(obs).slice(0, 300))
+        vr.set(
+          'motivo',
+          cortado
+            ? 'texto interrompido onde estava o número da NF'
+            : soFat
+              ? 'cita apenas FATURA (não é nota fiscal)'
+              : 'observação sem número de nota fiscal',
+        )
+        $app.save(vr)
+        continue
+      }
+
+      for (let k = 0; k < numeros.length; k++) {
+        const numero = numeros[k]
+        const achadas = notaPorNumero[numero] || []
+
+        if (achadas.length === 1 && confirmados[achadas[0].id]) continue // intocável
+
+        // reenvio idêntico não recria
+        let jaExiste = null
+        try {
+          jaExiste = $app.findFirstRecordByFilter(
+            'despesa_notas',
+            'despesa_id = {:d} && numero_nf_citado = {:n} && estado != "confirmado"',
+            { d: rec.id, n: numero },
+          )
+        } catch (_) {
+          jaExiste = null
+        }
+        if (jaExiste) continue
+
+        const vr = new Record(colecaoVinculos)
+        vr.set('despesa_id', rec.id)
+        vr.set('numero_nf_citado', numero)
+        vr.set('criterio', criterio)
+        vr.set(
+          'trecho',
+          (usaCampo ? 'campo Nº da Nota Fiscal: ' : 'texto da observação: ') + 'NF ' + numero,
+        )
+
+        if (achadas.length === 0) {
+          vr.set('estado', 'divergente')
+          vr.set('motivo', 'NF ' + numero + ' citada não existe entre as notas conhecidas')
+          relatorio.vinculos.divergentes++
+        } else if (achadas.length > 1) {
+          vr.set('nota_fiscal_id', achadas[0].id)
+          vr.set('estado', 'divergente')
+          vr.set(
+            'motivo',
+            'NF ' + numero + ' existe em ' + achadas.length + ' notas diferentes — escolher qual',
+          )
+          relatorio.vinculos.divergentes++
+        } else {
+          const nota = achadas[0]
+          vr.set('nota_fiscal_id', nota.id)
+          vr.set('estado', 'sugerido')
+          relatorio.vinculos.sugeridos++
+
+          // AVISO do importador: compara com o cliente do PEDIDO da nota
+          const cliente = normNome(clientePorPedido[nota.getString('pedido_id')] || '')
+          if (cliente && cliente.length >= 4) {
+            const achado = normNome(obs)
+            if (achado && achado.indexOf(cliente.slice(0, 6)) < 0) {
+              const palavras =
+                String(obs)
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, '')
+                  .toUpperCase()
+                  .match(/[A-Z][A-Z&.\-]{2,}/g) || []
+              const ruido = [
+                'NF',
+                'NFS',
+                'NFE',
+                'FAT',
+                'FRETE',
+                'SEMANAL',
+                'EMBARQUES',
+                'EXPORTACAO',
+                'MATRIZ',
+                'USD',
+                'SERVICOS',
+                'DESPACHANTE',
+              ]
+              let nome = ''
+              for (let w = 0; w < palavras.length && nome.split(' ').length <= 2; w++) {
+                if (ruido.indexOf(palavras[w]) < 0) nome = (nome + ' ' + palavras[w]).trim()
+              }
+              if (nome) {
+                vr.set(
+                  'motivo',
+                  'o nome no texto ("' +
+                    nome +
+                    '") difere do cliente da NF ' +
+                    numero +
+                    ' — confira antes de confirmar',
+                )
+              }
+            }
+          }
+        }
+        $app.save(vr)
+      }
+    }
+
+    // =====================================================================
+    // 4. trilha da execução
+    // =====================================================================
+    try {
+      const colExec = $app.findCollectionByNameOrId('execucoes_omie')
+      const ex = new Record(colExec)
+      ex.set('metodo', 'ingerir')
+      ex.set('endpoint', '/backend/v1/omie/ingerir')
+      ex.set('direcao', 'entrada')
+      ex.set('resultado', relatorio.problemas.length > 0 ? 'parcial' : 'ok')
+      ex.set('registros_lidos', pedidosBrutos.length + notasBrutas.length + despesasBrutas.length)
+      ex.set(
+        'registros_aceitos',
+        relatorio.pedidos.criados +
+          relatorio.pedidos.atualizados +
+          relatorio.notas.criadas +
+          relatorio.notas.atualizadas +
+          relatorio.despesas.criadas +
+          relatorio.despesas.atualizadas,
+      )
+      ex.set('registros_rejeitados', relatorio.pedidos.rejeitados)
+      ex.set('mensagem_erro', relatorio.problemas.slice(0, 5).join(' | '))
+      $app.save(ex)
+    } catch (err) {
+      relatorio.problemas.push(
+        'não foi possível registrar a execução: ' + String(err).slice(0, 120),
+      )
+    }
+
+    return e.json(200, relatorio)
   },
-  $apis.requireAuth(),
+  $apis.requireRecordAuth(),
 )
