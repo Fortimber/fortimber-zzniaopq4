@@ -590,5 +590,9 @@ routerAdd(
 
     return e.json(200, relatorio)
   },
-  $apis.requireRecordAuth(),
+  // `$apis.requireRecordAuth()` NÃO EXISTE e derrubou o carregamento do hook
+  // inteiro: a rota respondia 404 e nada era registrado. O middleware correto
+  // é `requireAuth()` (qualquer usuário autenticado). A checagem de PAPEL
+  // (operador/admin) é feita dentro do handler, como nas outras rotas da F1.
+  $apis.requireAuth(),
 )
