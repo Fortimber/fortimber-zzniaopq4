@@ -14,25 +14,41 @@ import {
 } from '@/components/ui/table'
 import {
   carregarPainelOmie,
+  confirmarVinculo,
+  rejeitarVinculo,
   resolverDivergencia,
   type PainelOmie,
   type Divergencia,
   type ExecucaoOmie,
+  type VinculoDespesaNota,
 } from '@/services/omie'
 
-// F2 — Painel do conector Omie (SPEC-F2-01 v5).
-// Mostra a margem por NF/contrato, a fila de divergências e a trilha de execuções.
-// Regra de honestidade: despesa sem vínculo NUNCA entra na margem — aparece em
-// bloco próprio, com o valor somado declarado como lacuna.
+// F2 — Painel do conector Omie (SPEC-F2-01 v6).
+//
+// A tela conta uma história em ordem: receita (por contrato e por linha) →
+// margem (só o confirmado) → o que está esperando confirmação humana.
+//
+// Regra de honestidade que a tela materializa: despesa cuja nota foi apenas
+// SUGERIDA não entra na margem. Aparece em coluna própria, com o valor, para
+// ninguém confundir margem apurada com margem possível.
 
 const brl = (v: number | null | undefined) =>
   v == null
     ? '—'
     : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 2 })
 
-const pct = (v: number | null | undefined) => (v == null ? '—' : `${v.toLocaleString('pt-BR')}%`)
+const pct = (v: number | null | undefined) =>
+  v == null ? '—' : `${v.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
 
 const dataBR = (iso: string) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—')
+
+const rotuloEstado: Record<string, { texto: string; classe: string }> = {
+  sugerido: { texto: 'sugerido', classe: 'bg-blue-100 text-blue-800' },
+  confirmado: { texto: 'confirmado', classe: 'bg-green-100 text-green-800' },
+  divergente: { texto: 'divergente', classe: 'bg-amber-100 text-amber-800' },
+  indeterminado: { texto: 'indeterminado', classe: 'bg-gray-200 text-gray-700' },
+  sem_vinculo: { texto: 'sem vínculo', classe: 'bg-gray-200 text-gray-700' },
+}
 
 export const Omie: React.FC = () => {
   const [logado, setLogado] = useState(pb.authStore.isValid)
@@ -44,6 +60,7 @@ export const Omie: React.FC = () => {
   const [divergencias, setDivergencias] = useState<Divergencia[]>([])
   const [execucoes, setExecucoes] = useState<ExecucaoOmie[]>([])
   const [erro, setErro] = useState('')
+  const [aviso, setAviso] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [resolucao, setResolucao] = useState<Record<string, string>>({})
 
@@ -57,7 +74,7 @@ export const Omie: React.FC = () => {
       ])
       setPainel(p)
       setDivergencias((dv as unknown as Divergencia[]).filter((d) => d.estado === 'aberta'))
-      setExecucoes((ex as unknown as ExecucaoOmie[]).slice(0, 12))
+      setExecucoes((ex as unknown as ExecucaoOmie[]).slice(0, 10))
     } catch (e) {
       setErro('Falha ao carregar: ' + (e as Error).message)
     }
@@ -67,10 +84,11 @@ export const Omie: React.FC = () => {
     if (logado) void carregar()
   }, [logado])
 
+  const quemSouEu = () =>
+    String(pb.authStore.record?.name || pb.authStore.record?.email || 'operador')
+
   const login = async () => {
     setErro('')
-    // espaço sobrando no fim da senha é a causa nº 1 de "credencial inválida"
-    // (copiar/colar do doc, teclado do celular) — o PocketBase não faz trim.
     const identidade = email.trim()
     const segredo = senha.trim()
     if (!identidade || !segredo) {
@@ -88,7 +106,7 @@ export const Omie: React.FC = () => {
           'E-mail ou senha não conferem. Confira maiúsculas/minúsculas e se a senha tem espaço no fim — a senha é exatamente "Fortimber@2026" (F maiúsculo, @ e sem espaço).',
         )
       } else if (status === 429) {
-        setErro('Muitas tentativas seguidas. Aguarde ~30 segundos e tente de novo.')
+        setErro('Muitas tentativas seguidas. Aguarde ~30 segundos.')
       } else {
         setErro('Não foi possível conectar ao servidor: ' + (e as Error).message)
       }
@@ -97,16 +115,49 @@ export const Omie: React.FC = () => {
     }
   }
 
+  const confirmar = async (v: VinculoDespesaNota) => {
+    setErro('')
+    setAviso('')
+    setOcupado(true)
+    try {
+      await confirmarVinculo(v.id, quemSouEu())
+      const nf = painel?.notasPorId[v.nota_fiscal_id]
+      const d = painel?.despesasPorId[v.despesa_id]
+      setAviso(
+        `Confirmado: ${brl(d?.valor)} da despesa ${d?.codigo_lancamento_omie ?? ''} agora entram na NF ${nf?.numero_nf ?? ''}.`,
+      )
+      await carregar()
+    } catch (e) {
+      setErro('Falha ao confirmar: ' + (e as Error).message)
+    } finally {
+      setOcupado(false)
+    }
+  }
+
+  const rejeitar = async (v: VinculoDespesaNota) => {
+    setErro('')
+    setAviso('')
+    setOcupado(true)
+    try {
+      await rejeitarVinculo(v.id, 'rejeitado na revisão: a nota não corresponde')
+      setAviso('Vínculo rejeitado — a despesa sai da margem e fica registrada como sem vínculo.')
+      await carregar()
+    } catch (e) {
+      setErro('Falha ao rejeitar: ' + (e as Error).message)
+    } finally {
+      setOcupado(false)
+    }
+  }
+
   const resolver = async (d: Divergencia) => {
     const texto = (resolucao[d.id] ?? '').trim()
     if (!texto) {
-      setErro('Escreva a resolução antes de confirmar (revisão humana registrada).')
+      setErro('Escreva a resolução antes de confirmar.')
       return
     }
     setOcupado(true)
     try {
-      const quem = (pb.authStore.record?.name as string) || pb.authStore.record?.email || 'operador'
-      await resolverDivergencia(d.id, texto, String(quem))
+      await resolverDivergencia(d.id, texto, quemSouEu())
       setResolucao((r) => ({ ...r, [d.id]: '' }))
       await carregar()
     } catch (e) {
@@ -168,13 +219,16 @@ export const Omie: React.FC = () => {
     )
   }
 
+  const totalSugeridos = painel?.pendencias.sugeridos.length ?? 0
+  const totalDivergentes = painel?.pendencias.divergentes.length ?? 0
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-[#1A2E28] tracking-tight">Omie</h1>
         <p className="text-sm text-[#617169] mt-1">
-          Conector de leitura — margem por nota fiscal, fila de divergências e trilha de execuções
-          (SPEC-F2-01 v5).
+          Conector de leitura — receita por contrato, margem apurada e fila de confirmação
+          (SPEC-F2-01 v6: pedido de venda → NF → despesa).
         </p>
       </div>
 
@@ -183,100 +237,184 @@ export const Omie: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm text-[#617169]">Valor das NFs</CardTitle>
+              <CardTitle className="text-sm text-[#617169]">Receita (NFs)</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-2xl font-semibold">{brl(painel.totais.valor_nf)}</p>
-              <p className="text-xs text-[#617169]">{painel.totais.nfs} nota(s) lida(s)</p>
+              <p className="text-2xl font-semibold">{brl(painel.totais.receita)}</p>
+              <p className="text-xs text-[#617169]">
+                {painel.totais.nfs} NF · {painel.totais.pedidos} pedido(s) ·{' '}
+                {painel.totais.contratos} contrato(s)
+              </p>
             </CardContent>
           </Card>
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm text-[#617169]">Despesas vinculadas</CardTitle>
+              <CardTitle className="text-sm text-[#617169]">Despesa confirmada</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-2xl font-semibold">{brl(painel.totais.despesas_vinculadas)}</p>
-              <p className="text-xs text-[#617169]">só vínculo por projeto ou integração</p>
+              <p className="text-2xl font-semibold">{brl(painel.totais.despesa_confirmada)}</p>
+              <p className="text-xs text-[#617169]">só o que uma pessoa confirmou</p>
             </CardContent>
           </Card>
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm text-[#617169]">Margem</CardTitle>
+              <CardTitle className="text-sm text-[#617169]">Margem apurada</CardTitle>
             </CardHeader>
             <CardContent>
               <p className="text-2xl font-semibold">{brl(painel.totais.margem)}</p>
               <p className="text-xs text-[#617169]">
-                {pct(painel.totais.margem_percentual)} do valor das NFs
+                {pct(painel.totais.margem_percentual)} da receita
               </p>
             </CardContent>
           </Card>
-          <Card className={painel.despesasSemVinculo.length > 0 ? 'border-amber-300' : ''}>
+          <Card className={painel.totais.despesa_pendente > 0 ? 'border-blue-300' : ''}>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm text-[#617169]">Despesas sem vínculo</CardTitle>
+              <CardTitle className="text-sm text-[#617169]">Aguardando confirmação</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-2xl font-semibold">{painel.despesasSemVinculo.length}</p>
+              <p className="text-2xl font-semibold">{brl(painel.totais.despesa_pendente)}</p>
               <p className="text-xs text-[#617169]">
-                {brl(painel.valorSemVinculo)} fora da margem · {painel.divergenciasAbertas}{' '}
-                divergência(s) aberta(s)
+                {totalSugeridos} sugestão(ões) · {totalDivergentes} divergência(s)
               </p>
             </CardContent>
           </Card>
         </div>
       )}
 
+      {aviso && (
+        <Card className="border-green-300 bg-green-50">
+          <CardContent className="pt-4 text-sm">{aviso}</CardContent>
+        </Card>
+      )}
+
       {/* Aviso de honestidade */}
-      {painel && painel.valorSemVinculo > 0 && (
-        <Card className="border-amber-300 bg-amber-50">
+      {painel && painel.totais.despesa_pendente > 0 && (
+        <Card className="border-blue-300 bg-blue-50">
           <CardContent className="pt-4 text-sm">
-            <strong>{brl(painel.valorSemVinculo)}</strong> em despesas{' '}
-            <strong>não entram na margem</strong> porque nenhuma tem vínculo comprovado com uma nota
-            fiscal. Campo preenchido não basta: o projeto precisa apontar para uma NF que existe, e
-            o código de integração precisa bater. Elas estão listadas abaixo com o motivo exato —
-            somá-las por suposição seria inventar dado.
+            <strong>{brl(painel.totais.despesa_pendente)}</strong> em despesas{' '}
+            <strong>não entram na margem apurada</strong>: a nota fiscal foi lida no texto da
+            observação, mas ninguém confirmou ainda. Confirme abaixo — um clique — e o valor passa a
+            contar. Somar por conta própria seria inventar dado.
           </CardContent>
         </Card>
       )}
 
-      {/* NFs e margem */}
-      {painel && painel.nfs.length > 0 && (
+      {/* Fila de confirmação */}
+      {painel && painel.pendencias.sugeridos.length > 0 && (
+        <Card className="border-blue-300">
+          <CardHeader>
+            <CardTitle>
+              Sugestões de vínculo ({painel.pendencias.sugeridos.length})
+              <span className="ml-2 text-sm font-normal text-[#617169]">
+                leitura da observação · aguardando seu OK
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {painel.pendencias.sugeridos.map((v) => {
+              const d = painel.despesasPorId[v.despesa_id]
+              const nf = painel.notasPorId[v.nota_fiscal_id]
+              return (
+                <div
+                  key={v.id}
+                  className="border rounded-lg p-3 flex flex-col sm:flex-row sm:items-center gap-3"
+                >
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium">
+                      {brl(d?.valor)} · {d?.tipo_projeto_despesa || 'sem tipo'} →{' '}
+                      <span className="font-mono">NF {nf?.numero_nf ?? v.numero_nf_citado}</span>
+                      {nf?.contrato_codigo && (
+                        <span className="text-[#617169]"> · contrato {nf.contrato_codigo}</span>
+                      )}
+                    </p>
+                    <p className="text-xs text-[#617169] mt-1 truncate" title={v.trecho}>
+                      lido em: “{v.trecho}”
+                    </p>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    <Button size="sm" onClick={() => void confirmar(v)} disabled={ocupado}>
+                      Confirmar
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void rejeitar(v)}
+                      disabled={ocupado}
+                    >
+                      Rejeitar
+                    </Button>
+                  </div>
+                </div>
+              )
+            })}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Divergentes e indeterminados */}
+      {painel &&
+        (painel.pendencias.divergentes.length > 0 ||
+          painel.pendencias.indeterminados.length > 0) && (
+          <Card className="border-amber-300">
+            <CardHeader>
+              <CardTitle className="text-amber-800">
+                Precisa de olho humano (
+                {painel.pendencias.divergentes.length + painel.pendencias.indeterminados.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {[...painel.pendencias.divergentes, ...painel.pendencias.indeterminados].map((v) => {
+                const d = painel.despesasPorId[v.despesa_id]
+                const rot = rotuloEstado[v.estado] ?? rotuloEstado.sem_vinculo
+                return (
+                  <div key={v.id} className="border rounded-lg p-3 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge className={rot.classe}>{rot.texto}</Badge>
+                      <span className="text-sm font-medium">{brl(d?.valor)}</span>
+                      <span className="text-sm">{d?.tipo_projeto_despesa}</span>
+                    </div>
+                    <p className="text-xs text-[#617169]">{v.motivo || '—'}</p>
+                    <p className="text-xs text-[#617169] truncate" title={d?.observacao_original}>
+                      observação: “{d?.observacao_original}”
+                    </p>
+                  </div>
+                )
+              })}
+            </CardContent>
+          </Card>
+        )}
+
+      {/* Receita por contrato */}
+      {painel && painel.porContrato.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>Notas fiscais e margem</CardTitle>
+            <CardTitle>Por contrato</CardTitle>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>NF</TableHead>
-                  <TableHead>OS</TableHead>
                   <TableHead>Contrato</TableHead>
-                  <TableHead>Vínculo</TableHead>
-                  <TableHead className="text-right">Valor NF</TableHead>
-                  <TableHead className="text-right">Despesas</TableHead>
-                  <TableHead className="text-right">Margem</TableHead>
+                  <TableHead className="text-right">NFs</TableHead>
+                  <TableHead className="text-right">Receita</TableHead>
+                  <TableHead className="text-right">Despesa confirmada</TableHead>
+                  <TableHead className="text-right">Margem apurada</TableHead>
                   <TableHead className="text-right">%</TableHead>
+                  <TableHead className="text-right">A confirmar</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {painel.nfs.map((n) => (
-                  <TableRow key={n.id}>
-                    <TableCell className="font-mono text-xs">{n.numero_nf}</TableCell>
-                    <TableCell className="text-xs">{n.numero_os || '—'}</TableCell>
-                    <TableCell className="text-xs">{n.contrato_codigo || '—'}</TableCell>
-                    <TableCell>
-                      {n.vinculo_os === 'sem_vinculo' ? (
-                        <Badge className="bg-amber-100 text-amber-800">sem vínculo</Badge>
-                      ) : n.vinculo_os === 'associado' ? (
-                        <Badge variant="secondary">associado</Badge>
-                      ) : (
-                        <Badge className="bg-green-100 text-green-800">convenção</Badge>
-                      )}
+                {painel.porContrato.map((c) => (
+                  <TableRow key={c.contrato}>
+                    <TableCell className="font-mono text-xs">{c.contrato}</TableCell>
+                    <TableCell className="text-right">{c.nfs}</TableCell>
+                    <TableCell className="text-right">{brl(c.receita)}</TableCell>
+                    <TableCell className="text-right">{brl(c.despesa_confirmada)}</TableCell>
+                    <TableCell className="text-right font-medium">{brl(c.margem)}</TableCell>
+                    <TableCell className="text-right">{pct(c.margem_percentual)}</TableCell>
+                    <TableCell className="text-right text-blue-700">
+                      {c.despesa_pendente > 0 ? brl(c.despesa_pendente) : '—'}
                     </TableCell>
-                    <TableCell className="text-right">{brl(n.valor_nf)}</TableCell>
-                    <TableCell className="text-right">{brl(n.despesas_vinculadas)}</TableCell>
-                    <TableCell className="text-right font-medium">{brl(n.margem)}</TableCell>
-                    <TableCell className="text-right">{pct(n.margem_percentual)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -285,50 +423,71 @@ export const Omie: React.FC = () => {
         </Card>
       )}
 
-      {/* Despesas sem vínculo */}
-      {painel && painel.despesasSemVinculo.length > 0 && (
-        <Card className="border-amber-300">
+      {/* NFs */}
+      {painel && painel.linhas.length > 0 && (
+        <Card>
           <CardHeader>
-            <CardTitle className="text-amber-800">Despesas sem vínculo (fora da margem)</CardTitle>
+            <CardTitle>Notas fiscais</CardTitle>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Título Omie</TableHead>
-                  <TableHead>Valor</TableHead>
-                  <TableHead>Vencimento</TableHead>
-                  <TableHead>Categoria</TableHead>
-                  <TableHead>Observação original</TableHead>
-                  <TableHead>Por que está sem vínculo</TableHead>
+                  <TableHead>NF</TableHead>
+                  <TableHead>Série</TableHead>
+                  <TableHead>Pedido</TableHead>
+                  <TableHead>Contrato</TableHead>
+                  <TableHead>Linha</TableHead>
+                  <TableHead className="text-right">Valor</TableHead>
+                  <TableHead className="text-right">Despesa conf.</TableHead>
+                  <TableHead className="text-right">Margem</TableHead>
+                  <TableHead className="text-right">%</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {painel.despesasSemVinculo.map((d) => (
-                  <TableRow key={d.id}>
-                    <TableCell className="font-mono text-xs">
-                      {d.codigo_lancamento_integracao || d.codigo_lancamento_omie}
-                    </TableCell>
-                    <TableCell>{brl(d.valor)}</TableCell>
-                    <TableCell className="text-xs">{dataBR(d.vencimento)}</TableCell>
-                    <TableCell className="text-xs">{d.categoria_omie || '—'}</TableCell>
-                    <TableCell
-                      className="text-xs max-w-[280px] truncate"
-                      title={d.observacao_original}
-                    >
-                      {d.observacao_original || '—'}
-                    </TableCell>
-                    <TableCell className="text-xs text-amber-800">
-                      {/* Três motivos distintos, e a diferença importa na reunião:
-                          projeto preenchido mas inválido NÃO é "texto solto" — é pior,
-                          porque parece certo. Derivado do dado: projeto_omie > 0
-                          significa que alguém escolheu um projeto. */}
-                      {d.projeto_omie && d.projeto_omie > 0
-                        ? `projeto ${d.projeto_omie} não corresponde a nenhuma NF`
-                        : d.codigo_lancamento_integracao
-                          ? 'código de integração não aponta para NF conhecida'
-                          : 'sem projeto e sem integração — só texto na observação'}
-                    </TableCell>
+                {painel.linhas.map((l) => (
+                  <TableRow key={l.id}>
+                    <TableCell className="font-mono text-xs">{l.numero_nf}</TableCell>
+                    <TableCell className="text-xs">{l.serie || '—'}</TableCell>
+                    <TableCell className="text-xs">{l.pedido_numero || '—'}</TableCell>
+                    <TableCell className="text-xs font-mono">{l.contrato_codigo || '—'}</TableCell>
+                    <TableCell className="text-xs">{l.linha_negocio || '—'}</TableCell>
+                    <TableCell className="text-right">{brl(l.valor_nf)}</TableCell>
+                    <TableCell className="text-right">{brl(l.despesa_confirmada)}</TableCell>
+                    <TableCell className="text-right font-medium">{brl(l.margem)}</TableCell>
+                    <TableCell className="text-right">{pct(l.margem_percentual)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Despesa por tipo */}
+      {painel && painel.porTipoDespesa.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              Despesa por tipo
+              <span className="ml-2 text-sm font-normal text-[#617169]">
+                no Omie, o campo &quot;Projeto&quot; da conta a pagar guarda o tipo
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Tipo de despesa</TableHead>
+                  <TableHead className="text-right">Valor</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {painel.porTipoDespesa.map((t) => (
+                  <TableRow key={t.tipo}>
+                    <TableCell className="text-xs">{t.tipo}</TableCell>
+                    <TableCell className="text-right">{brl(t.valor)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -352,11 +511,7 @@ export const Omie: React.FC = () => {
                 <div>
                   <p className="text-sm font-medium">
                     <Badge variant="outline" className="mr-2">
-                      {d.origem === 'os_sem_contrato'
-                        ? 'OS sem contrato'
-                        : d.origem === 'despesa_sem_nf'
-                          ? 'despesa sem NF'
-                          : d.origem}
+                      {d.origem}
                     </Badge>
                     {d.referencia}
                   </p>
@@ -399,11 +554,9 @@ export const Omie: React.FC = () => {
             <TableHeader>
               <TableRow>
                 <TableHead>Método</TableHead>
-                <TableHead>Direção</TableHead>
                 <TableHead>Resultado</TableHead>
                 <TableHead className="text-right">Lidos</TableHead>
                 <TableHead className="text-right">Aceitos</TableHead>
-                <TableHead className="text-right">Rejeitados</TableHead>
                 <TableHead>Quando</TableHead>
               </TableRow>
             </TableHeader>
@@ -411,7 +564,6 @@ export const Omie: React.FC = () => {
               {execucoes.map((e) => (
                 <TableRow key={e.id}>
                   <TableCell className="text-xs font-mono">{e.metodo}</TableCell>
-                  <TableCell className="text-xs">{e.direcao}</TableCell>
                   <TableCell>
                     <Badge
                       className={
@@ -427,25 +579,18 @@ export const Omie: React.FC = () => {
                   </TableCell>
                   <TableCell className="text-right">{e.registros_lidos ?? 0}</TableCell>
                   <TableCell className="text-right">{e.registros_aceitos ?? 0}</TableCell>
-                  <TableCell className="text-right">{e.registros_rejeitados ?? 0}</TableCell>
                   <TableCell className="text-xs">{dataBR(e.created)}</TableCell>
                 </TableRow>
               ))}
               {execucoes.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-sm text-[#617169]">
+                  <TableCell colSpan={5} className="text-sm text-[#617169]">
                     Nenhuma execução registrada ainda.
                   </TableCell>
                 </TableRow>
               )}
             </TableBody>
           </Table>
-          {painel?.ultimaExecucao && (
-            <p className="text-xs text-[#617169] mt-3">
-              Última execução: {painel.ultimaExecucao.metodo} ·{' '}
-              {dataBR(painel.ultimaExecucao.created)}
-            </p>
-          )}
         </CardContent>
       </Card>
 
