@@ -312,6 +312,33 @@ export const Omie: React.FC = () => {
         </Card>
       )}
 
+      {/* Estado dos dois caminhos de vínculo: o de hoje (texto) e o do futuro
+          (campo estruturado). Este quadro é o que permite dizer, com número,
+          se a mudança de processo do financeiro está andando. */}
+      {painel && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">De onde vem o vínculo com a nota</CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm space-y-2">
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <span className="text-[#617169]">Campo &quot;Nº da Nota Fiscal&quot; (Omie):</span>
+              <strong>
+                {painel.despesasComCampo} de {painel.quantidadeDespesas} despesas
+              </strong>
+              {painel.despesasComCampo === 0 && (
+                <Badge className="bg-gray-200 text-gray-700">ainda não usado pelo financeiro</Badge>
+              )}
+            </div>
+            <p className="text-xs text-[#617169]">
+              O financeiro referencia a nota no texto da observação — o sistema lê com a palavra NF
+              como âncora e sugere. Quando (e se) passarem a preencher o campo, ele tem precedência
+              e o vínculo deixa de ser leitura: nenhuma outra mudança é necessária.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Aviso de honestidade */}
       {painel && painel.totais.despesa_pendente > 0 && (
         <Card className="border-blue-300 bg-blue-50">
@@ -364,8 +391,16 @@ export const Omie: React.FC = () => {
                       )}
                     </p>
                     <p className="text-xs text-[#617169] mt-1 truncate" title={v.trecho}>
-                      lido em: “{v.trecho}”
+                      {v.criterio === 'documento_fiscal'
+                        ? 'campo Nº da Nota Fiscal: '
+                        : 'lido em: '}
+                      “{v.trecho}”
                     </p>
+                    {/* aviso de nome divergente: NÃO bloqueia a confirmação — o
+                        número é que decide. Aparece para quem confere olhar. */}
+                    {String(v.motivo ?? '').includes('difere') && (
+                      <p className="text-xs text-amber-700 mt-1">⚠ {v.motivo}</p>
+                    )}
                   </div>
                   <div className="flex gap-2 shrink-0">
                     <Button size="sm" onClick={() => void confirmar(v)} disabled={ocupado}>

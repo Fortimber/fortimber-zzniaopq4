@@ -59,6 +59,16 @@ export interface Despesa {
   categoria_omie: string
   tipo_projeto_despesa: string
   observacao_original: string
+  /**
+   * "Número da Nota Fiscal associada ao lançamento" (aba Detalhes do CP).
+   *
+   * O financeiro da Fortimber NÃO usa este campo hoje — referenciam a nota no
+   * texto da observação. Quando passarem a usar, este campo tem precedência e
+   * o vínculo deixa de ser leitura assistida. Criado agora para que a
+   * capacidade exista no dado, não só no código.
+   */
+  numero_documento_fiscal: string
+  numero_documento: string
 }
 
 export interface VinculoDespesaNota {
@@ -166,6 +176,13 @@ export interface PainelOmie {
     indeterminados: VinculoDespesaNota[]
     semVinculo: VinculoDespesaNota[]
   }
+  /** Total de despesas lidas (denominador da adoção do campo). */
+  quantidadeDespesas: number
+  /** Quantas despesas já vêm com o campo `numero_documento_fiscal` preenchido.
+   *  Mede a adoção do processo novo pelo financeiro — hoje deve ser 0. */
+  despesasComCampo: number
+  /** Quantas sugestões têm aviso de nome divergente (não bloqueiam). */
+  sugestoesComAviso: number
   despesasPorId: Record<string, Despesa>
   notasPorId: Record<string, NotaFiscal>
   ultimaExecucao: ExecucaoOmie | null
@@ -378,7 +395,18 @@ export async function carregarPainelOmie(): Promise<PainelOmie> {
     semVinculo: vinculos.filter((v) => v.estado === 'sem_vinculo'),
   }
 
+  // adoção do campo estruturado — o número que diz se o processo deles mudou
+  const despesasComCampo = despesas.filter(
+    (d) => String(d.numero_documento_fiscal ?? '').trim() !== '',
+  ).length
+  const sugestoesComAviso = pendencias.sugeridos.filter((v) =>
+    String(v.motivo ?? '').includes('difere'),
+  ).length
+
   return {
+    despesasComCampo,
+    quantidadeDespesas: despesas.length,
+    sugestoesComAviso,
     linhas,
     totais: {
       receita: somaReceita,
