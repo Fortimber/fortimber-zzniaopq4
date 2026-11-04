@@ -9,7 +9,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { brl, m3 as fmtM3, dataBR, type FinanceiroDoContrato } from '@/services/financeiroContrato'
+import {
+  brl,
+  m3 as fmtM3,
+  dataBR,
+  formatarMoeda,
+  type FinanceiroDoContrato,
+  type ValorDoContrato,
+} from '@/services/financeiroContrato'
 
 // F2 — Painel financeiro do contrato (04/11/2026).
 //
@@ -32,6 +39,8 @@ import { brl, m3 as fmtM3, dataBR, type FinanceiroDoContrato } from '@/services/
 interface Props {
   financeiro: FinanceiroDoContrato | null
   carregando?: boolean
+  /** valores por moeda do contrato (tabela contratos_valores) */
+  valores?: ValorDoContrato[]
 }
 
 const corStatus = (s: string): string => {
@@ -44,7 +53,7 @@ const corStatus = (s: string): string => {
 const corOrigem = (o: 'omie' | 'manual'): string =>
   o === 'omie' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'
 
-export const PainelFinanceiro: React.FC<Props> = ({ financeiro, carregando }) => {
+export const PainelFinanceiro: React.FC<Props> = ({ financeiro, carregando, valores }) => {
   if (carregando) {
     return (
       <Card>
@@ -127,6 +136,32 @@ export const PainelFinanceiro: React.FC<Props> = ({ financeiro, carregando }) =>
                     ? `${fmtM3(ct.m3Excedente)} acima do contratado`
                     : `faltam ${fmtM3(ct.m3AFaturar)}`}
                 </span>
+              </div>
+            </div>
+          )}
+
+          {/* Valor contratado — pode haver mais de uma moeda, e NUNCA se somam */}
+          {valores && valores.length > 0 && (
+            <div className="border-t pt-3">
+              <p className="text-xs text-[#617169] mb-2">
+                Valor contratado{valores.length > 1 ? ' (por moeda — não somadas)' : ''}
+              </p>
+              <div className="flex flex-wrap gap-4">
+                {valores.map((v) => (
+                  <div key={v.id} className="flex items-baseline gap-2">
+                    <span className="text-lg font-semibold">{formatarMoeda(v.valor, v.moeda)}</span>
+                    {v.preco_unitario != null && (
+                      <span className="text-xs text-[#617169]">
+                        {formatarMoeda(v.preco_unitario, v.moeda)}/m³
+                      </span>
+                    )}
+                    {v.principal && valores.length > 1 && (
+                      <Badge variant="outline" className="text-[10px]">
+                        principal
+                      </Badge>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           )}

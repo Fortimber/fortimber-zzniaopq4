@@ -285,6 +285,51 @@ export async function carregarFinanceiroDoContrato(
   }
 }
 
+/**
+ * Valores por moeda do contrato (tabela `contratos_valores`).
+ *
+ * O formulário novo grava o valor aqui, com a moeda, porque o contrato pode ter
+ * MAIS DE UMA (dólar e euro, por exemplo). Nunca somar moedas diferentes — é a
+ * mesma regra do núcleo `moeda.ts`.
+ */
+export interface ValorDoContrato {
+  id: string
+  moeda: string
+  valor: number | null
+  preco_unitario: number | null
+  principal: boolean
+}
+
+export async function carregarValoresDoContrato(contratoId: string): Promise<ValorDoContrato[]> {
+  try {
+    const lista = await pb.collection('contratos_valores').getFullList({
+      filter: `contrato_id = "${contratoId}"`,
+      sort: '-principal',
+      requestKey: null,
+    })
+    return (lista as unknown as Record<string, unknown>[]).map((v) => ({
+      id: String(v.id),
+      moeda: String(v.moeda ?? ''),
+      valor: v.valor == null ? null : Number(v.valor),
+      preco_unitario: v.preco_unitario == null ? null : Number(v.preco_unitario),
+      principal: v.principal === true,
+    }))
+  } catch {
+    return []
+  }
+}
+
+/** Formata valor na moeda certa: US$ ≠ R$ ≠ €. */
+export function formatarMoeda(valor: number | null | undefined, moeda: string): string {
+  if (valor == null) return '—'
+  const m = String(moeda ?? '').toUpperCase()
+  const prefixo =
+    m === 'USD' ? 'US$ ' : m === 'EUR' ? '€ ' : m === 'GBP' ? '£ ' : m === 'BRL' ? 'R$ ' : `${m} `
+  return (
+    prefixo + valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  )
+}
+
 export const brl = (v: number | null | undefined): string =>
   v == null
     ? '—'

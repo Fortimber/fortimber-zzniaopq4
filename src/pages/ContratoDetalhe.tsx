@@ -19,7 +19,9 @@ import {
 } from '@/services/contratos'
 import {
   carregarFinanceiroDoContrato,
+  carregarValoresDoContrato,
   type FinanceiroDoContrato,
+  type ValorDoContrato,
 } from '@/services/financeiroContrato'
 import PainelFinanceiro from '@/components/contrato/PainelFinanceiro'
 import { Input } from '@/components/ui/input'
@@ -121,6 +123,8 @@ export const ContratoDetalhePage: React.FC = () => {
   const [producao, setProducao] = useState<DadosProducaoContrato | null>(null)
   // financeiro: notas do Omie, despesas e margem (F2)
   const [financeiro, setFinanceiro] = useState<FinanceiroDoContrato | null>(null)
+  // valores por moeda, da tabela contratos_valores (o formulário grava aqui)
+  const [valoresContrato, setValoresContrato] = useState<ValorDoContrato[]>([])
   const [rom, setRom] = useState('')
   const [volRom, setVolRom] = useState('')
   const [dataRom, setDataRom] = useState('')
@@ -971,7 +975,7 @@ export const ContratoDetalhePage: React.FC = () => {
           Fica DEPOIS da produção porque a ordem conta a história: primeiro o
           contrato e o que ele prometeu, depois o que a fábrica fez, e por último
           o que virou dinheiro. */}
-      <PainelFinanceiro financeiro={financeiro} />
+      <PainelFinanceiro financeiro={financeiro} valores={valoresContrato} />
     </div>
   )
 }

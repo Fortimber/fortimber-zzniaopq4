@@ -123,6 +123,25 @@ interface ContratoRaw {
   numero_contrato: string
   sistema_origem: string
   updated: string
+  // ---- campos do contrato que o FORMULÁRIO NOVO grava direto ----
+  //
+  // O cadastro em /contratos/novo grava volume, espécie e produto no próprio
+  // contrato, e o valor em `contratos_valores`. As telas liam só de
+  // `contratos_itens`, que fica vazia para quem cadastra pelo formulário —
+  // e o contrato aparecia com "não informado" em tudo, mesmo tendo 28 m³ e
+  // espécie preenchidos.
+  //
+  // Unificação (04/11/2026): o ITEM é a fonte quando existe (é ele que carrega
+  // saldo e eventos); o CONTRATO é a fonte quando não existe. Assim os dois
+  // caminhos de cadastro funcionam sem duplicar o dado.
+  m3_contrato?: number | string | null
+  especie?: string | null
+  produto?: string | null
+  valor_total?: number | string | null
+  moeda?: string | null
+  preco_unitario?: number | string | null
+  quantidade_vigente?: number | string | null
+  unidade?: string | null
 }
 
 async function itemDoContrato(contratoId: string): Promise<Record<string, unknown> | undefined> {
@@ -157,7 +176,46 @@ function montarLista(
     })),
     unidade,
   )
-  const qtdBruta = (it?.quantidade_vigente as number | null) ?? null
+  // ---- fallback para o contrato quando não há item ----
+  //
+  // Um contrato cadastrado pelo formulário novo NÃO tem `contratos_itens`. Ler
+  // só de lá fazia a lista mostrar "não informado" em produto, espécie e volume
+  // — e o saldo virar "Não calculável" — mesmo com tudo preenchido no contrato.
+  const semItem = !it
+
+  const m3DoContrato = c.m3_contrato == null || c.m3_contrato === '' ? null : Number(c.m3_contrato)
+  const unidadeDoContrato = String(c.unidade ?? '').trim() || 'm3'
+
+  const qtdBruta = semItem
+    ? Number.isFinite(m3DoContrato as number)
+      ? (m3DoContrato as number)
+      : null
+    : ((it?.quantidade_vigente as number | null) ?? null)
+
+  const temQuantidade = semItem ? qtdBruta != null && qtdBruta > 0 : !quantidadeAusente(it!)
+
+  // Sem item não há eventos, logo o saldo é o próprio volume contratado — mas
+  // isso é "sem entregas", não "calculado". Dizer "calculado: 28" faria alguém
+  // achar que 28 é o que sobra, quando 28 é o que foi contratado.
+  let saldoEstado: string
+  let saldoValor: number | null
+  let saldoMotivo: string
+  if (semItem) {
+    if (qtdBruta == null) {
+      saldoEstado = 'nao_calculavel'
+      saldoValor = null
+      saldoMotivo = 'volume do contrato não informado'
+    } else {
+      saldoEstado = 'sem_eventos'
+      saldoValor = null
+      saldoMotivo = 'nenhuma entrega registrada — o saldo é o volume contratado'
+    }
+  } else {
+    saldoEstado = String(it?.saldo_estado ?? 'nao_calculavel')
+    saldoValor = (it?.saldo_valor as number | null) ?? null
+    saldoMotivo = String(it?.saldo_motivo ?? '')
+  }
+
   return {
     id: c.id,
     codigo: c.codigo,
@@ -165,15 +223,15 @@ function montarLista(
     mercado: c.mercado,
     estado_registro: c.estado_registro,
     prazo_fim: c.prazo_fim ?? '',
-    numero_contrato: c.numero_contrato ?? '',
+    numero_contrato: c.numero_contrato ?? c.codigo ?? '',
     sistema_origem: c.sistema_origem ?? '',
-    produto: String(it?.produto ?? ''),
-    especie: String(it?.especie ?? ''),
-    quantidade_vigente: quantidadeAusente(it) ? null : qtdBruta,
-    unidade,
-    saldo_estado: String(it?.saldo_estado ?? 'nao_calculavel'),
-    saldo_valor: (it?.saldo_valor as number | null) ?? null,
-    saldo_motivo: String(it?.saldo_motivo ?? ''),
+    produto: String(it?.produto ?? c.produto ?? ''),
+    especie: String(it?.especie ?? c.especie ?? ''),
+    quantidade_vigente: temQuantidade ? qtdBruta : null,
+    unidade: unidade || (semItem ? unidadeDoContrato : null),
+    saldo_estado: saldoEstado,
+    saldo_valor: saldoValor,
+    saldo_motivo: saldoMotivo,
     entregue,
     produzido,
     atualizado_em: c.updated ?? '',
