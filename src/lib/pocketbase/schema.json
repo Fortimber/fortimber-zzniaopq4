@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-04T17:37:21.457Z",
+  "generatedAt": "2026-11-04T17:38:44.816Z",
   "collections": [
     {
       "name": "users",
@@ -68,7 +68,7 @@
         "view": "@request.auth.id != ''",
         "create": "@request.auth.id != '' && (@request.auth.role = 'operador' || @request.auth.role = 'admin')",
         "update": "@request.auth.id != '' && (@request.auth.role = 'operador' || @request.auth.role = 'admin')",
-        "delete": null
+        "delete": "@request.auth.role = 'admin'"
       },
       "fields": [
         {
@@ -1884,7 +1884,7 @@
       "apiRules": {
         "list": "@request.auth.id != ''",
         "view": "@request.auth.id != ''",
-        "create": null,
+        "create": "@request.auth.role = 'operador' || @request.auth.role = 'admin'",
         "update": "@request.auth.id != ''",
         "delete": null
       },
@@ -1988,9 +1988,9 @@
       "apiRules": {
         "list": "@request.auth.id != ''",
         "view": "@request.auth.id != ''",
-        "create": null,
-        "update": null,
-        "delete": null
+        "create": "@request.auth.role = 'operador' || @request.auth.role = 'admin'",
+        "update": "@request.auth.role = 'operador' || @request.auth.role = 'admin'",
+        "delete": "@request.auth.role = 'admin'"
       },
       "fields": [
         {
