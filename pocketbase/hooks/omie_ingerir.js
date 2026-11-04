@@ -99,6 +99,18 @@ routerAdd(
       return 'emaberto' // desconhecido NUNCA vira pago
     }
 
+    // status da NOTA: o enum do banco é emitida | cancelada | denegada.
+    // A API fala 'AUTORIZADA' — mapear direto derrubava o save da nota
+    // (Invalid value autorizada) e a nota simplesmente NÃO era gravada.
+    const statusNota = (v) => {
+      const s = String(v == null ? '' : v)
+        .trim()
+        .toUpperCase()
+      if (s.indexOf('CANCEL') >= 0) return 'cancelada'
+      if (s.indexOf('DENEG') >= 0) return 'denegada'
+      return 'emitida' // AUTORIZADA/EMITIDA/ativo: a nota existe e vale
+    }
+
     // =====================================================================
     // 1. PEDIDOS (a âncora)
     // =====================================================================
@@ -256,7 +268,7 @@ routerAdd(
       if (liq !== null) rec.set('valor_liquido', liq)
       const dEmi = dataISO(cab.dEmi)
       if (dEmi) rec.set('data_emissao', dEmi + ' 00:00:00.000Z')
-      rec.set('status', tex(cab.cStatus, 20).toLowerCase())
+      rec.set('status', statusNota(cab.cStatus))
 
       if (pedido) {
         rec.set('pedido_id', pedido.id)
@@ -567,7 +579,9 @@ routerAdd(
       const ex = new Record(colExec)
       ex.set('metodo', 'ingerir')
       ex.set('endpoint', '/backend/v1/omie/ingerir')
-      ex.set('direcao', 'entrada')
+      // enums do banco: direcao = leitura|escrita ; resultado = ok|erro|parcial
+      // ('entrada' derrubava o save e o histórico ficava vazio)
+      ex.set('direcao', 'escrita')
       ex.set('resultado', relatorio.problemas.length > 0 ? 'parcial' : 'ok')
       ex.set('registros_lidos', pedidosBrutos.length + notasBrutas.length + despesasBrutas.length)
       ex.set(
