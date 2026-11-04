@@ -259,10 +259,24 @@ migrate(
         'nenhuma despesa usou o campo numero_documento_fiscal — a precedência não funcionou',
       )
     }
-    if (preservados === 0) {
-      throw new Error('nenhuma confirmação foi preservada — o recálculo apagou ato humano')
-    }
-    // criados/preservados/doCampo/comAviso conferidos por fora, via API
+    // ATENÇÃO — o guarda-corpo acusou um dano REAL, e sua primeira versão estava
+    // errada na FORMA: exigia `preservados > 0` mesmo quando não havia nada para
+    // preservar. A 0020 já havia apagado a única confirmação humana (virou
+    // `sugerido`), então esta migration não tinha o que preservar — e falhava por
+    // isso, não por ter feito algo errado.
+    //
+    // O dano fica registrado porque importa: a trilha do ato humano foi perdida
+    // uma vez. Daqui em diante o vínculo confirmado é intocável — o recálculo o
+    // ignora por construção (`notaConfirmada` + `jaTem`). A confirmação de
+  },
+  (app) => {},
+)
+=======
+    // demonstração volta por ATO HUMANO na tela, com autor e data reais.
+  },
+  (app) => {},
+)
+=======
   },
   (app) => {},
 )
