@@ -7,6 +7,29 @@
 //    saldo_estado/saldo_motivo do item (SPEC §5 — ausência nunca vira zero).
 import pb from '@/lib/pocketbase/client'
 
+/** Um filho de desdobramento, como a tela mostra na linha expandida. */
+export interface ContratoFilho {
+  id: string
+  codigo: string
+  medida: string
+  m3: number | null
+  status_codigo: number | null
+  numero_nf: string
+  m3_nf: number | null
+  valor_nf: number | null
+  cancelado: boolean
+}
+
+/** Saldo a desdobrar de uma mãe — o controle que a planilha fazia na mão. */
+export interface SaldoDesdobrar {
+  m3_mae: number
+  m3_desdobrado: number
+  m3_restante: number
+  percentual: number
+  excedeu: boolean
+  qtd_filhos: number
+}
+
 export interface ContratoLista {
   id: string
   codigo: string
@@ -197,6 +220,127 @@ export async function listarContratos(
       (x) => x.estado_registro === 'vigente' || x.estado_registro === 'suspenso',
     )
   return { items: filtrados, totalItems: res.totalItems, totalPages: res.totalPages }
+}
+
+/**
+ * Carrega a hierarquia mãe → filhos de uma mãe, com o saldo a desdobrar.
+ *
+ * O saldo segue a REGRA DA PLANILHA REAL: filho cancelado NÃO consome volume —
+ * ele devolve os m³ ao saldo. Contar cancelado como desdobrado travaria a mãe
+ * com volume fantasma (foi o que a planilha mostrou no RC-723).
+ */
+export async function carregarFilhos(contratoMaeId: string): Promise<{
+  filhos: ContratoFilho[]
+  saldo: SaldoDesdobrar
+}> {
+  const res = await pb.collection('contratos').getFullList({
+    filter: pb.filter('contrato_mae_id = {:m}', { m: contratoMaeId }),
+    sort: 'codigo',
+  })
+  const lista = res as unknown as Record<string, unknown>[]
+
+  const mae = (await pb.collection('contratos').getOne(contratoMaeId)) as unknown as Record<
+    string,
+    unknown
+  >
+  const m3Mae = Number(mae?.m3_contrato ?? 0) || 0
+
+  const filhos: ContratoFilho[] = lista.map((f) => ({
+    id: String(f.id),
+    codigo: String(f.codigo ?? ''),
+    medida: String(f.medida ?? ''),
+    m3: (f.m3_contrato as number | null) ?? null,
+    status_codigo: (f.status_codigo as number | null) ?? null,
+    numero_nf: String(f.numero_nf ?? ''),
+    m3_nf: (f.m3_nf as number | null) ?? null,
+    valor_nf: (f.valor_nf as number | null) ?? null,
+    cancelado: String(f.estado_registro ?? '') === 'cancelado',
+  }))
+
+  let desdobrado = 0
+  let ativos = 0
+  for (const f of filhos) {
+    if (f.cancelado) continue
+    ativos++
+    desdobrado += f.m3 ?? 0
+  }
+  desdobrado = Math.round(desdobrado * 1000) / 1000
+  const restante = Math.round((m3Mae - desdobrado) * 1000) / 1000
+  const tolerancia = Math.max(1, m3Mae * 0.02)
+
+  return {
+    filhos,
+    saldo: {
+      m3_mae: m3Mae,
+      m3_desdobrado: desdobrado,
+      m3_restante: restante,
+      percentual: m3Mae > 0 ? Math.round((desdobrado / m3Mae) * 1000) / 10 : 0,
+      excedeu: restante < -tolerancia,
+      qtd_filhos: ativos,
+    },
+  }
+}
+
+/** Cria um contrato filho com o código GERADO pelo sistema (governança). */
+export async function criarFilho(entrada: {
+  maeId: string
+  codigoMae: string
+  medida: string
+  m3: number
+  statusCodigo?: number
+}): Promise<ContratoFilho> {
+  const { filhos, saldo } = await carregarFilhos(entrada.maeId)
+
+  // valida antes de gravar: estourar o saldo da mãe é erro de processo
+  const m3Filho = Number(entrada.m3)
+  if (!Number.isFinite(m3Filho) || m3Filho <= 0) {
+    throw new Error('O filho precisa ter volume maior que zero.')
+  }
+  const tolerancia = Math.max(1, saldo.m3_mae * 0.02)
+  if (saldo.m3_restante - m3Filho < -tolerancia) {
+    throw new Error(
+      `Passa do saldo a desdobrar: faltam ${saldo.m3_restante} m³ e você informou ${m3Filho} m³.`,
+    )
+  }
+
+  const usado = filhos.map((f) => ({ codigo: f.codigo }))
+  let maior = 0
+  for (const f of usado) {
+    const m = /C-(\d+)\s*$/.exec(f.codigo)
+    if (m) maior = Math.max(maior, Number(m[1]))
+  }
+  const med = String(entrada.medida ?? '').trim()
+  const codigo = med
+    ? `${entrada.codigoMae} / ${med} C-${maior + 1}`
+    : `${entrada.codigoMae} / C-${maior + 1}`
+
+  const criado = await pb.collection('contratos').create({
+    codigo,
+    tipo_contrato: 'filho',
+    contrato_mae_id: entrada.maeId,
+    sistema_origem: 'adapta',
+    id_externo: codigo,
+    revisao: 1,
+    cliente: '',
+    mercado: 'internacional',
+    estado_registro: 'vigente',
+    m3_contrato: m3Filho,
+    medida: med,
+    status_codigo: entrada.statusCodigo ?? 1,
+    setor_atual: 'PRODUÇÃO',
+  })
+
+  return {
+    id: String(criado.id),
+    codigo: String(criado.codigo),
+    medida: med,
+    m3: m3Filho,
+    status_codigo: entrada.statusCodigo ?? 1,
+    numero_nf: '',
+    m3_nf: null,
+    valor_nf: null,
+    cancelado: false,
+  }
 }
 
 export async function obterContrato(id: string): Promise<ContratoDetalhe | null> {

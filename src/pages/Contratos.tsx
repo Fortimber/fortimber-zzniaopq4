@@ -1,7 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
-import { listarContratos, resumoContratos, type ContratoLista } from '@/services/contratos'
+import {
+  listarContratos,
+  resumoContratos,
+  carregarFilhos,
+  type ContratoLista,
+  type ContratoFilho,
+  type SaldoDesdobrar,
+} from '@/services/contratos'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -72,6 +79,24 @@ export const Contratos: React.FC = () => {
   const [mercado, setMercado] = useState('')
   const [incluirInativos, setIncluirInativos] = useState(false)
   const [semResultadosComFiltros, setSemResultadosComFiltros] = useState(false)
+  // hierarquia mãe → filhos: quais mães estão expandidas, com seus filhos e saldo
+  const [expandidas, setExpandidas] = useState<Record<string, boolean>>({})
+  const [filhosPorMae, setFilhosPorMae] = useState<
+    Record<string, { filhos: ContratoFilho[]; saldo: SaldoDesdobrar }>
+  >({})
+
+  const alternarMae = async (id: string) => {
+    const aberto = !!expandidas[id]
+    setExpandidas((e) => ({ ...e, [id]: !aberto }))
+    if (!aberto && !filhosPorMae[id]) {
+      try {
+        const r = await carregarFilhos(id)
+        setFilhosPorMae((m) => ({ ...m, [id]: r }))
+      } catch (e) {
+        setErro('Falha ao carregar os filhos: ' + (e as Error).message)
+      }
+    }
+  }
 
   const carregar = async () => {
     setCarregando(true)
@@ -285,65 +310,183 @@ export const Contratos: React.FC = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {items.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>
-                    <Link
-                      to={`/contratos/${c.id}`}
-                      className="font-medium text-[#34785A] hover:underline"
-                    >
-                      {c.codigo}
-                    </Link>
-                    <p className="text-xs text-[#617169]">{c.sistema_origem}</p>
-                  </TableCell>
-                  <TableCell>{c.cliente}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline">{c.mercado}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    {c.produto || <span className="text-[#617169]">não informado</span>}
-                    {c.especie && <p className="text-xs text-[#617169]">{c.especie}</p>}
-                  </TableCell>
-                  <TableCell>
-                    {c.quantidade_vigente !== null ? (
-                      `${fmtNum(c.quantidade_vigente)} ${c.unidade ?? ''}`
-                    ) : (
-                      <Badge variant="outline">não informado</Badge>
+              {items.map((c) => {
+                const hier = filhosPorMae[c.id]
+                const aberto = !!expandidas[c.id]
+                return (
+                  <React.Fragment key={c.id}>
+                    <TableRow>
+                      <TableCell>
+                        {c.codigo.indexOf(' / ') >= 0 ? (
+                          <span className="text-[#617169] pl-3">↳ {c.codigo.split(' / ')[1]}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void alternarMae(c.id)}
+                            className="font-medium text-[#34785A] hover:underline text-left"
+                            title="Ver os contratos filhos deste"
+                          >
+                            {aberto ? '▾' : '▸'} {c.codigo}
+                          </button>
+                        )}
+                        <p className="text-xs text-[#617169]">
+                          {c.codigo.indexOf(' / ') >= 0 ? 'filho' : c.sistema_origem}
+                        </p>
+                      </TableCell>
+                      <TableCell>{c.cliente}</TableCell>
+                      <TableCell>
+                        <Badge variant="outline">{c.mercado}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        {c.produto || <span className="text-[#617169]">não informado</span>}
+                        {c.especie && <p className="text-xs text-[#617169]">{c.especie}</p>}
+                      </TableCell>
+                      <TableCell>
+                        {c.quantidade_vigente !== null ? (
+                          `${fmtNum(c.quantidade_vigente)} ${c.unidade ?? ''}`
+                        ) : (
+                          <Badge variant="outline">não informado</Badge>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {c.entregue !== null ? (
+                          fmtNum(c.entregue)
+                        ) : (
+                          <Badge variant="outline">não disponível</Badge>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {c.produzido !== null ? (
+                          fmtNum(c.produzido)
+                        ) : (
+                          <Badge variant="outline">não disponível</Badge>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <SaldoBadge
+                          estado={c.saldo_estado}
+                          valor={c.saldo_valor}
+                          unidade={c.unidade}
+                        />
+                      </TableCell>
+                      <TableCell>{fmtData(c.prazo_fim)}</TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            c.estado_registro === 'vigente'
+                              ? 'default'
+                              : c.estado_registro === 'cancelado'
+                                ? 'destructive'
+                                : 'secondary'
+                          }
+                        >
+                          {c.estado_registro}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+
+                    {/* Painel da mãe: os filhos e o SALDO A DESDOBRAR. É o
+                    controle que a planilha fazia na mão — quantos m³ já
+                    viraram contrato filho e quantos ainda faltam. */}
+                    {aberto && hier && (
+                      <TableRow>
+                        <TableCell colSpan={10} className="bg-[#F7F9F8]">
+                          <div className="space-y-3 py-2">
+                            <div className="flex flex-wrap items-center gap-4">
+                              <span className="text-sm">
+                                <strong>{hier.saldo.qtd_filhos}</strong> contrato(s) filho
+                              </span>
+                              <span className="text-sm">
+                                Desdobrado: <strong>{fmtNum(hier.saldo.m3_desdobrado)}</strong> de{' '}
+                                {fmtNum(hier.saldo.m3_mae)} m³
+                              </span>
+                              <span
+                                className={`text-sm ${hier.saldo.excedeu ? 'text-red-700' : ''}`}
+                              >
+                                {hier.saldo.excedeu ? (
+                                  <Badge variant="destructive">excedeu o contrato</Badge>
+                                ) : (
+                                  <>
+                                    Falta desdobrar:{' '}
+                                    <strong>{fmtNum(hier.saldo.m3_restante)}</strong> m³
+                                  </>
+                                )}
+                              </span>
+                              <span className="flex-1 min-w-[120px]">
+                                <span className="block h-2 bg-gray-200 rounded">
+                                  <span
+                                    className={`block h-2 rounded ${
+                                      hier.saldo.percentual >= 100 ? 'bg-[#34785A]' : 'bg-amber-500'
+                                    }`}
+                                    style={{ width: `${Math.min(100, hier.saldo.percentual)}%` }}
+                                  />
+                                </span>
+                              </span>
+                              <span className="text-xs text-[#617169]">
+                                {hier.saldo.percentual.toLocaleString('pt-BR')}%
+                              </span>
+                            </div>
+
+                            {hier.filhos.length === 0 ? (
+                              <p className="text-sm text-[#617169]">
+                                Nenhum filho ainda. Este contrato tem {fmtNum(hier.saldo.m3_mae)} m³
+                                a desdobrar.
+                              </p>
+                            ) : (
+                              <Table>
+                                <TableHeader>
+                                  <TableRow>
+                                    <TableHead className="text-xs">Filho</TableHead>
+                                    <TableHead className="text-xs">Medida</TableHead>
+                                    <TableHead className="text-xs text-right">m³</TableHead>
+                                    <TableHead className="text-xs text-right">NF</TableHead>
+                                    <TableHead className="text-xs text-right">m³ NF</TableHead>
+                                    <TableHead className="text-xs text-right">Valor NF</TableHead>
+                                    <TableHead className="text-xs">Situação</TableHead>
+                                  </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                  {hier.filhos.map((f) => (
+                                    <TableRow key={f.id}>
+                                      <TableCell className="text-xs">{f.codigo}</TableCell>
+                                      <TableCell className="text-xs">{f.medida || '—'}</TableCell>
+                                      <TableCell className="text-xs text-right">
+                                        {fmtNum(f.m3)}
+                                      </TableCell>
+                                      <TableCell className="text-xs text-right font-mono">
+                                        {f.numero_nf || '—'}
+                                      </TableCell>
+                                      <TableCell className="text-xs text-right">
+                                        {fmtNum(f.m3_nf)}
+                                      </TableCell>
+                                      <TableCell className="text-xs text-right">
+                                        {f.valor_nf
+                                          ? f.valor_nf.toLocaleString('pt-BR', {
+                                              style: 'currency',
+                                              currency: 'BRL',
+                                              maximumFractionDigits: 0,
+                                            })
+                                          : '—'}
+                                      </TableCell>
+                                      <TableCell>
+                                        {f.cancelado ? (
+                                          <Badge variant="destructive">cancelado</Badge>
+                                        ) : (
+                                          <Badge variant="outline">{f.status_codigo ?? '—'}</Badge>
+                                        )}
+                                      </TableCell>
+                                    </TableRow>
+                                  ))}
+                                </TableBody>
+                              </Table>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
                     )}
-                  </TableCell>
-                  <TableCell>
-                    {c.entregue !== null ? (
-                      fmtNum(c.entregue)
-                    ) : (
-                      <Badge variant="outline">não disponível</Badge>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {c.produzido !== null ? (
-                      fmtNum(c.produzido)
-                    ) : (
-                      <Badge variant="outline">não disponível</Badge>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <SaldoBadge estado={c.saldo_estado} valor={c.saldo_valor} unidade={c.unidade} />
-                  </TableCell>
-                  <TableCell>{fmtData(c.prazo_fim)}</TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={
-                        c.estado_registro === 'vigente'
-                          ? 'default'
-                          : c.estado_registro === 'cancelado'
-                            ? 'destructive'
-                            : 'secondary'
-                      }
-                    >
-                      {c.estado_registro}
-                    </Badge>
-                  </TableCell>
-                </TableRow>
-              ))}
+                  </React.Fragment>
+                )
+              })}
             </TableBody>
           </Table>
         </CardContent>
