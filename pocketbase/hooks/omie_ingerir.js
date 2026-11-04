@@ -28,6 +28,25 @@ routerAdd(
     const notasBrutas = body.notas || []
     const despesasBrutas = body.despesas || []
 
+    // CLIENTES: o pedido do Omie NÃO traz o nome do cliente, só o código
+    // (`cabecalho.codigo_cliente`). Verificado no dado real (04/11/2026): o
+    // bloco `infoCadastro` do pedido tem apenas autorizado/faturado/cancelado/
+    // dFat — `nome_fantasia` NÃO existe ali, então a leitura antiga gravava
+    // cliente_nome vazio em 100% dos pedidos.
+    //
+    // É o campo de maior peso na sugestão (0,40), e vazio ele elimina todo
+    // candidato. Por isso o coletor manda junto a lista de clientes
+    // (`ListarClientes`), que traz `codigo_cliente_omie` + `nome_fantasia`.
+    const clientesBrutos = body.clientes || []
+    const nomePorCodigoCliente = {}
+    for (let ci = 0; ci < clientesBrutos.length; ci++) {
+      const c = clientesBrutos[ci] || {}
+      const cod = num(c.codigo_cliente_omie)
+      if (cod === null) continue
+      const nome = tex(c.nome_fantasia || c.razao_social, 200)
+      if (nome) nomePorCodigoCliente[String(cod)] = nome
+    }
+
     const relatorio = {
       pedidos: { criados: 0, atualizados: 0, rejeitados: 0 },
       notas: { criadas: 0, atualizadas: 0, sem_pedido: 0 },
@@ -186,15 +205,70 @@ routerAdd(
       rec.set('categoria_receita', tex(infAd.codigo_categoria || infCad.codigo_categoria, 120))
       rec.set('etapa', tex(cab.etapa || infCad.etapa, 4))
       rec.set('status_pedido', tex(cab.status_pedido, 20).toUpperCase())
+
+      // =====================================================================
+      // O QUE A SUGESTÃO PRECISA (04/11/2026)
+      // =====================================================================
+      //
+      // BUG REAL, achado antes de rodar a ingestão: o pedido era gravado com
+      // código, cliente_nome e valor — mas SEM produto, volume e data. A
+      // sugestão por cliente+volume+espécie não tem com o que comparar e todo
+      // pedido cairia em "sem candidato" com a mensagem "espécie ausente".
+      // A tela mostraria zero sugestões e pareceria que o sistema não funciona,
+      // quando o problema seria um campo não copiado.
+      //
+      // Estes três campos EXISTEM no payload do Omie:
+      //   det[].produto.descricao   -> "Angelim Vermelho (Dinizia excelsa...)"
+      //   det[].produto.quantidade  -> 19.072 (na unidade do item)
+      //   cabecalho.data_previsao   -> "06/06/2025"
+      //
+      // Volume é a SOMA dos itens, convertida para m³ quando a unidade for m³.
+      // Item em outra unidade (un, kg, t) NÃO é somado: somar unidades
+      // diferentes daria um número sem significado, e é melhor ficar vazio do
+      // que somar errado — a sugestão trata volume ausente como confiança menor.
+      const itens = bruto.det || []
+      let descricaoProduto = ''
+      let volumeM3 = 0
+      let temVolume = false
+      let unidadePrincipal = ''
+      for (let k = 0; k < itens.length; k++) {
+        const prod = (itens[k] && itens[k].produto) || {}
+        const desc = tex(prod.descricao, 500)
+        if (!descricaoProduto && desc) descricaoProduto = desc
+        const u = String(prod.unidade || '')
+          .trim()
+          .toUpperCase()
+        if (u === 'M3' || u === 'M³') {
+          const q = num(prod.quantidade)
+          if (q !== null && q > 0) {
+            volumeM3 += q
+            temVolume = true
+          }
+        }
+        if (!unidadePrincipal && u) unidadePrincipal = u
+      }
+      if (descricaoProduto) rec.set('descricao_produto', descricaoProduto)
+      if (temVolume) rec.set('volume_pedido', Math.round(volumeM3 * 1000) / 1000)
+      const dPed = dataHoraISO(cab.data_previsao)
+      if (dPed) rec.set('data_pedido', dPed)
+      if (unidadePrincipal) rec.set('porto_embarque', '')
+
+      // espelha o porto de embarque, quando o bloco exportacao vier
+      const exp = bruto.exportacao || {}
+      if (exp.local_embarque) rec.set('porto_embarque', tex(exp.local_embarque, 80))
       const fat = simNao(infCad.faturado || cab.faturado)
       if (fat !== null) rec.set('faturado', fat)
       const dFat = dataHoraISO(infCad.dFat)
       if (dFat) rec.set('data_faturamento', dFat)
       const vt = num(cab.valor_total_pedido || infAd.valor_total_pedido)
       if (vt !== null) rec.set('valor_total', vt)
-      rec.set('cliente_nome', tex(infCad.nome_fantasia || infAd.nome_fantasia, 200))
       const cc = num(cab.codigo_cliente)
       if (cc !== null) rec.set('cliente_codigo', cc)
+      // nome: primeiro do mapa de clientes (fonte que realmente tem o dado),
+      // depois os campos que o pedido possa trazer por versão da API
+      const nomeDoMapa = cc !== null ? nomePorCodigoCliente[String(cc)] : ''
+      const nomeCliente = nomeDoMapa || tex(infCad.nome_fantasia || infAd.nome_fantasia, 200)
+      if (nomeCliente) rec.set('cliente_nome', nomeCliente)
 
       // liga ao contrato já cadastrado, se existir
       if (contrato) {

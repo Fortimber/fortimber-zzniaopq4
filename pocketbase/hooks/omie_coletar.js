@@ -25,8 +25,39 @@ routerAdd(
     }
 
     const body = e.requestInfo().body || {}
-    const appKey = $secrets.get('OMIE_APP_KEY') || ''
-    const appSecret = $secrets.get('OMIE_APP_SECRET') || ''
+
+    // MULTI-EMPRESA (04/11/2026): a Fortimber tem CINCO empresas no Omie, cada
+    // uma com sua credencial. A versão anterior lia OMIE_APP_KEY/OMIE_APP_SECRET
+    // — chaves que não existem mais — e por isso devolvia "sem credencial"
+    // mesmo com as cinco configuradas.
+    //
+    // `empresa` escolhe qual usar (1..5, ou o nome). Sem ele, usa a 1.
+    const empresaPedida = String(body.empresa || '1').trim()
+    let indice = Number(empresaPedida)
+    let nomeEmpresa = ''
+    if (!isFinite(indice) || indice < 1 || indice > 5) {
+      // aceita o nome: 'BelemFortimber0001'
+      indice = 0
+      for (let n = 1; n <= 5; n++) {
+        if (
+          String($secrets.get('OMIE_EMPRESA_' + n + '_NOME') || '').toUpperCase() ===
+          empresaPedida.toUpperCase()
+        ) {
+          indice = n
+          break
+        }
+      }
+      if (indice === 0) {
+        return e.json(400, {
+          ok: false,
+          erro: 'empresa desconhecida: ' + empresaPedida,
+          acoes: ['use 1..5 ou o nome exato da empresa'],
+        })
+      }
+    }
+    nomeEmpresa = String($secrets.get('OMIE_EMPRESA_' + indice + '_NOME') || 'empresa ' + indice)
+    const appKey = $secrets.get('OMIE_EMPRESA_' + indice + '_APP_KEY') || ''
+    const appSecret = $secrets.get('OMIE_EMPRESA_' + indice + '_APP_SECRET') || ''
 
     // SEM CREDENCIAL é diferente de "nada a coletar". Dizer 0 registros aqui
     // faria o operador achar que o Omie está vazio quando o conector está
@@ -43,12 +74,25 @@ routerAdd(
     }
 
     // ---------- janela ----------
+    //
+    // ATENÇÃO: com a janela curta, os pedidos ANTERIORES ficam de fora e a
+    // sugestão deles nunca acontece. Aceita `de`/`ate` explícitos em ISO para
+    // carregar um histórico.
     const hoje = new Date()
     const dias = Number(body.dias) > 0 ? Number(body.dias) : 30
-    const ate = hoje.toISOString().slice(0, 10)
-    const deData = new Date(hoje)
-    deData.setUTCDate(deData.getUTCDate() - dias)
-    const de = deData.toISOString().slice(0, 10)
+    const isoDe = String(body.de || '').trim()
+    const isoAte = String(body.ate || '').trim()
+    let de
+    let ate
+    if (/^\d{4}-\d{2}-\d{2}$/.test(isoDe) && /^\d{4}-\d{2}-\d{2}$/.test(isoAte)) {
+      de = isoDe
+      ate = isoAte
+    } else {
+      ate = hoje.toISOString().slice(0, 10)
+      const deData = new Date(hoje)
+      deData.setUTCDate(deData.getUTCDate() - dias)
+      de = deData.toISOString().slice(0, 10)
+    }
 
     const dataOmie = (iso) => {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''))
@@ -63,6 +107,16 @@ routerAdd(
         campoData: 'dDtPrevisao',
         campoLista: 'pedido_venda_produto',
         campoTotalPaginas: 'nTotPaginas',
+      },
+      // CLIENTES: necessários porque o pedido só traz o CÓDIGO do cliente.
+      // Sem esta lista, `cliente_nome` entra vazio e a sugestão — que pesa o
+      // cliente em 0,40 — não tem candidato para nenhum pedido.
+      clientes: {
+        endpoint: 'https://app.omie.com.br/api/v1/geral/clientes/',
+        metodo: 'ListarClientes',
+        campoData: null, // ListarClientes não aceita filtro de data
+        campoLista: 'clientes_cadastro',
+        campoTotalPaginas: 'total_de_paginas',
       },
       notas: {
         endpoint: 'https://app.omie.com.br/api/v1/produtos/nfconsultar/',
@@ -83,7 +137,7 @@ routerAdd(
     const pedidosQueridos =
       Array.isArray(body.recursos) && body.recursos.length > 0
         ? body.recursos
-        : ['pedidos', 'notas', 'despesas']
+        : ['pedidos', 'clientes', 'notas', 'despesas']
 
     // ---------- classificação da resposta (espelha coletor6.ts) ----------
     const classificar = (recurso, statusCode, corpo, erro) => {
@@ -124,8 +178,11 @@ routerAdd(
       return { tipo: 'ok', registros: lista, totalPaginas: paginas }
     }
 
-    const MAX_PAGINAS = 50
-    const resultado = { pedidos: [], notas: [], despesas: [] }
+    // 1.325 pedidos / 100 por página = 14 páginas. O teto de 50 serve para
+    // pedidos e clientes (2.754 clientes = 28 páginas); 500 dá folga sem
+    // permitir um laço infinito por bug de paginação.
+    const MAX_PAGINAS = 500
+    const resultado = { pedidos: [], clientes: [], notas: [], despesas: [] }
     const porRecurso = []
     const acoes = []
     let credencialRecusada = false
@@ -159,9 +216,16 @@ routerAdd(
         while (tentativa <= 3) {
           const parametros = {}
           parametros.pagina = pagina
-          parametros.registros_por_pagina = 50
-          parametros[recurso.campoData] = dataOmie(de)
-          parametros[recurso.campoData + '_ate'] = dataOmie(ate)
+          // 100/página: a instância tem limite de memória e 500 registros de
+          // pedido já pesam; 100 é o que cabe sem estourar.
+          parametros.registros_por_pagina = 100
+          // Só manda filtro de data quem ACEITA filtro de data. ListarClientes
+          // não aceita — mandar `null` virava a chave "null" no JSON e o Omie
+          // recusava a chamada inteira.
+          if (recurso.campoData) {
+            parametros[recurso.campoData] = dataOmie(de)
+            parametros[recurso.campoData + '_ate'] = dataOmie(ate)
+          }
 
           const corpoEnvio = {
             call: recurso.metodo,
@@ -277,12 +341,14 @@ routerAdd(
     return e.json(200, {
       ok: ok,
       semCredencial: false,
+      empresa: { indice: indice, nome: nomeEmpresa },
       janela: { de: de, ate: ate },
       porRecurso: porRecurso,
       totalRegistros: total,
       acoes: acoes,
       coletado: {
         pedidos: resultado.pedidos.length,
+        clientes: resultado.clientes ? resultado.clientes.length : 0,
         notas: resultado.notas.length,
         despesas: resultado.despesas.length,
       },
@@ -290,6 +356,7 @@ routerAdd(
       // Vêm no corpo para quem chama decidir: inspecionar, gravar ou descartar.
       payload: {
         pedidos: resultado.pedidos,
+        clientes: resultado.clientes || [],
         notas: resultado.notas,
         despesas: resultado.despesas,
       },
