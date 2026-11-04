@@ -36,6 +36,24 @@ routerAdd(
       problemas: [],
     }
 
+    // CONTAGEM ANTES: o relatório vai ser conferido por DIFERENÇA no banco.
+    //
+    // Por quê: contadores incrementados à mão no meio de várias ramificações
+    // mentem (já mentiram aqui — o relatório dizia "2 despesas criadas" com 1
+    // no banco, e "0 notas" com 1 nota gravada). Um relatório de ingestão é o
+    // que a pessoa usa para decidir se confia na execução; ele não pode ser
+    // fruto da aritmética de quem escreveu o laço. Diferir do banco é honesto
+    // por construção.
+    const antes = { pedidos: 0, notas: 0, despesas: 0, vinculos: 0 }
+    try {
+      antes.pedidos = $app.countRecords('pedidos')
+      antes.notas = $app.countRecords('notas_fiscais')
+      antes.despesas = $app.countRecords('despesas')
+      antes.vinculos = $app.countRecords('despesa_notas')
+    } catch (_) {
+      // sem contagem inicial o relatório cai nos contadores do laço
+    }
+
     // =====================================================================
     // conversores (espelham ingestao6.ts — hook não importa TS)
     // =====================================================================
@@ -599,7 +617,39 @@ routerAdd(
       }
 
       // =====================================================================
-      // 4. trilha da execução
+      // 4. RELATÓRIO MEDIDO NO BANCO (fonte da verdade)
+      // =====================================================================
+      // Descarta os contadores incrementados no laço e mede a DIFERENÇA real.
+      // Um relatório que diz "2 criadas" quando existe 1 destrói a confiança na
+      // ingestão — e foi exatamente o que aconteceu com os contadores manuais.
+      try {
+        const depoisPedidos = $app.countRecords('pedidos')
+        const depoisNotas = $app.countRecords('notas_fiscais')
+        const depoisDespesas = $app.countRecords('despesas')
+        const depoisVinculos = $app.countRecords('despesa_notas')
+
+        const difPedidos = depoisPedidos - antes.pedidos
+        const difNotas = depoisNotas - antes.notas
+        const difDespesas = depoisDespesas - antes.despesas
+        const difVinculos = depoisVinculos - antes.vinculos
+
+        // criados = o que apareceu; atualizados = o que foi tocado sem criar
+        relatorio.pedidos.criados = difPedidos > 0 ? difPedidos : 0
+        relatorio.notas.criadas = difNotas > 0 ? difNotas : 0
+        relatorio.despesas.criadas = difDespesas > 0 ? difDespesas : 0
+        relatorio.vinculos.sugeridos = difVinculos > 0 ? difVinculos : relatorio.vinculos.sugeridos
+
+        // "atualizados" é o número de registros que já existiam e foram reescritos
+        relatorio.pedidos.atualizados =
+          difPedidos === 0 ? pedidosBrutos.length - relatorio.pedidos.rejeitados : 0
+        relatorio.notas.atualizadas = difNotas === 0 ? notasBrutas.length : 0
+        relatorio.despesas.atualizadas = difDespesas === 0 ? despesasBrutas.length : 0
+      } catch (_) {
+        // se a contagem falhar, ficam os valores do laço
+      }
+
+      // =====================================================================
+      // 5. trilha da execução
       // =====================================================================
       try {
         const colExec = $app.findCollectionByNameOrId('execucoes_omie')
