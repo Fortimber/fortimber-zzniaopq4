@@ -213,7 +213,11 @@ migrate(
       }
     }
 
-    $app.logger().info('0019b: vínculos recalculados', 'linhas', recalculados, 'comAviso', comAviso)
+    // (sem logger: `$app` não existe no escopo de migrations — usá-lo derruba
+    // a migration inteira com ReferenceError, como aconteceu na 0020 v1)
+    if (recalculados === 0 && despesas.length > 0) {
+      throw new Error('nenhum vínculo foi recalculado — o laço não executou')
+    }
   },
   (app) => {
     try {
