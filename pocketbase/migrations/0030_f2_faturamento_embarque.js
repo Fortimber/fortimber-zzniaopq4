@@ -9,6 +9,18 @@
 //  - `fields.getByName` NÃO lança quando falta: devolve undefined.
 migrate(
   (app) => {
+    // `findCollectionByNameOrId` LANÇA quando a collection não existe (devolve
+    // "sql: no rows in result set"), então não serve como teste de existência.
+    // Este helper é a forma segura — a mesma lição do `getByName`, que devolve
+    // undefined em vez de lançar.
+    const achar = (nome) => {
+      try {
+        return app.findCollectionByNameOrId(nome)
+      } catch (e) {
+        return null
+      }
+    }
+
     // 1. novos tipos de divergência (a fila precisa nomear o que aconteceu)
     const div = app.findCollectionByNameOrId('divergencias')
     div.fields.getByName('origem').values = [
@@ -54,7 +66,7 @@ migrate(
     app.save(pedidos)
 
     // 3. embarques: entidade própria (um filho pode ter N contêineres)
-    if (!app.findCollectionByNameOrId('embarques')) {
+    if (!achar('embarques')) {
       app.save(
         new Collection({
           name: 'embarques',
@@ -112,7 +124,7 @@ migrate(
         }),
       )
     }
-    const emb = app.findCollectionByNameOrId('embarques')
+    const emb = achar('embarques')
     const idx = emb.indexes || []
     if (!idx.some((i) => String(i).includes('idx_embarque_contrato_container'))) {
       emb.indexes = [
@@ -125,7 +137,7 @@ migrate(
     }
 
     // 4. execuções do coletor do terminal ("rodou" precisa de prova)
-    if (!app.findCollectionByNameOrId('execucoes_terminal')) {
+    if (!achar('execucoes_terminal')) {
       app.save(
         new Collection({
           name: 'execucoes_terminal',
@@ -223,9 +235,9 @@ migrate(
     }
   },
   (app) => {
-    const emb = app.findCollectionByNameOrId('embarques')
+    const emb = achar('embarques')
     if (emb) app.delete(emb)
-    const exec = app.findCollectionByNameOrId('execucoes_terminal')
+    const exec = achar('execucoes_terminal')
     if (exec) app.delete(exec)
     const pedidos = app.findCollectionByNameOrId('pedidos')
     const fp = pedidos.fields
