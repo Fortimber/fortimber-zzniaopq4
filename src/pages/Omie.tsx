@@ -221,6 +221,11 @@ export const Omie: React.FC = () => {
 
   const totalSugeridos = painel?.pendencias.sugeridos.length ?? 0
   const totalDivergentes = painel?.pendencias.divergentes.length ?? 0
+  // margem "100%" com despesa pendente é margem falsa: não foi apurada
+  const margemNaoApurada =
+    !!painel &&
+    painel.totais.despesa_confirmada === 0 &&
+    (painel.totais.despesa_pendente > 0 || totalSugeridos > 0)
 
   return (
     <div className="space-y-6">
@@ -247,15 +252,37 @@ export const Omie: React.FC = () => {
               </p>
             </CardContent>
           </Card>
-          <Card>
+          {/* Margem: quando NADA foi confirmado e existe despesa pendente, mostrar
+              100% seria repetir a armadilha do "100% falso" (a OS sem despesa que
+              parecia margem cheia). Aqui a margem é declarada NÃO APURADA até que
+              ao menos uma despesa esteja confirmada — e o cenário pessimista
+              aparece ao lado, para a diretoria ver o intervalo real. */}
+          <Card className={margemNaoApurada ? 'border-gray-300' : ''}>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm text-[#617169]">Despesa confirmada</CardTitle>
+              <CardTitle className="text-sm text-[#617169]">Margem apurada</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-2xl font-semibold">{brl(painel.totais.despesa_confirmada)}</p>
-              <p className="text-xs text-[#617169]">só o que uma pessoa confirmou</p>
+              {margemNaoApurada ? (
+                <>
+                  <p className="text-2xl font-semibold text-gray-500">não apurada</p>
+                  <p className="text-xs text-[#617169]">
+                    nenhuma despesa confirmada ainda · se confirmar tudo:{' '}
+                    {brl(painel.totais.margemSeTudoConfirmado)}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-2xl font-semibold">{brl(painel.totais.margem)}</p>
+                  <p className="text-xs text-[#617169]">
+                    {pct(painel.totais.margem_percentual)} da receita
+                    {painel.totais.despesa_pendente > 0 && (
+                      <> · se confirmar tudo: {brl(painel.totais.margemSeTudoConfirmado)}</>
+                    )}
+                  </p>
+                </>
+              )}
             </CardContent>
-          </Card>
+          </Card>{' '}
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm text-[#617169]">Margem apurada</CardTitle>
@@ -294,7 +321,18 @@ export const Omie: React.FC = () => {
             <strong>{brl(painel.totais.despesa_pendente)}</strong> em despesas{' '}
             <strong>não entram na margem apurada</strong>: a nota fiscal foi lida no texto da
             observação, mas ninguém confirmou ainda. Confirme abaixo — um clique — e o valor passa a
-            contar. Somar por conta própria seria inventar dado.
+            contar. Somar por conta própria seria inventar dado.{' '}
+            {margemNaoApurada && (
+              <>
+                <br />
+                <span className="text-[#617169]">
+                  Enquanto nada for confirmado, a margem fica <strong>não apurada</strong> — mostrar
+                  100% aqui seria o mesmo erro do &quot;100% falso&quot; de uma nota sem despesa. Se
+                  você confirmar todas as sugestões, a margem seria{' '}
+                  <strong>{brl(painel.totais.margemSeTudoConfirmado)}</strong>.
+                </span>
+              </>
+            )}
           </CardContent>
         </Card>
       )}

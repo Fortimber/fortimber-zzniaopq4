@@ -134,6 +134,9 @@ export interface PainelOmie {
     despesa_pendente: number
     margem: number
     margem_percentual: number | null
+    /** Cenário otimista: e se TODA sugestão fosse confirmada? Serve para a
+     *  diretoria ver o intervalo (pessimista = apurada, otimista = esta). */
+    margemSeTudoConfirmado: number
     nfs: number
     pedidos: number
     contratos: number
@@ -384,6 +387,7 @@ export async function carregarPainelOmie(): Promise<PainelOmie> {
       margem: arred(somaReceita - somaConfirmada),
       margem_percentual:
         somaReceita > 0 ? arred(((somaReceita - somaConfirmada) / somaReceita) * 100) : null,
+      margemSeTudoConfirmado: arred(somaReceita - somaConfirmada - somaPendente),
       nfs: notas.length,
       pedidos: pedidos.length,
       contratos: new Set(linhas.map((l) => l.contrato_codigo).filter(Boolean)).size,
