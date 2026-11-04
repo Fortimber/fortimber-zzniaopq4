@@ -37,15 +37,15 @@ routerAdd(
     // É o campo de maior peso na sugestão (0,40), e vazio ele elimina todo
     // candidato. Por isso o coletor manda junto a lista de clientes
     // (`ListarClientes`), que traz `codigo_cliente_omie` + `nome_fantasia`.
+    //
+    // ATENÇÃO — o mapa é montado MAIS ABAIXO, depois dos conversores (`num`,
+    // `tex`). Montá-lo aqui deu HTTP 400 em toda requisição COM clientes e
+    // funcionava sem clientes: `const num`/`tex` são declarados adiante no
+    // arquivo, e usá-los antes é TDZ — ReferenceError que o PocketBase devolve
+    // como 400 genérico. O laço só rodava quando havia cliente, por isso o
+    // sintoma parecia ser o cliente em si.
     const clientesBrutos = body.clientes || []
     const nomePorCodigoCliente = {}
-    for (let ci = 0; ci < clientesBrutos.length; ci++) {
-      const c = clientesBrutos[ci] || {}
-      const cod = num(c.codigo_cliente_omie)
-      if (cod === null) continue
-      const nome = tex(c.nome_fantasia || c.razao_social, 200)
-      if (nome) nomePorCodigoCliente[String(cod)] = nome
-    }
 
     const relatorio = {
       pedidos: { criados: 0, atualizados: 0, rejeitados: 0 },
@@ -151,6 +151,16 @@ routerAdd(
     // =====================================================================
     // 1. PEDIDOS (a âncora)
     // =====================================================================
+    // mapa de clientes — DEPOIS dos conversores, de propósito (ver comentário
+    // acima sobre TDZ das const)
+    for (let ci = 0; ci < clientesBrutos.length; ci++) {
+      const cli = clientesBrutos[ci] || {}
+      const codCli = num(cli.codigo_cliente_omie)
+      if (codCli === null) continue
+      const nomeCli = tex(cli.nome_fantasia || cli.razao_social, 200)
+      if (nomeCli) nomePorCodigoCliente[String(codCli)] = nomeCli
+    }
+
     const colecaoPedidos = $app.findCollectionByNameOrId('pedidos')
     const pedidoPorCodigo = {}
 
