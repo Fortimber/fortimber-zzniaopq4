@@ -17,6 +17,11 @@ import {
   registrarCoC,
   type DadosProducaoContrato,
 } from '@/services/contratos'
+import {
+  carregarFinanceiroDoContrato,
+  type FinanceiroDoContrato,
+} from '@/services/financeiroContrato'
+import PainelFinanceiro from '@/components/contrato/PainelFinanceiro'
 import { Input } from '@/components/ui/input'
 import { Check, Pencil, X } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -114,6 +119,8 @@ export const ContratoDetalhePage: React.FC = () => {
 
   // ---- produção / ROM / CoC ----
   const [producao, setProducao] = useState<DadosProducaoContrato | null>(null)
+  // financeiro: notas do Omie, despesas e margem (F2)
+  const [financeiro, setFinanceiro] = useState<FinanceiroDoContrato | null>(null)
   const [rom, setRom] = useState('')
   const [volRom, setVolRom] = useState('')
   const [dataRom, setDataRom] = useState('')
@@ -191,6 +198,15 @@ export const ContratoDetalhePage: React.FC = () => {
       const { saldo: s } = await carregarFilhos(id)
       setSaldo(s)
       await carregarProducaoAgora()
+      // o financeiro é independente do resto: se falhar, a tela continua
+      try {
+        const cAtual = await obterContrato(id)
+        const m3c =
+          (cAtual as unknown as { quantidade_vigente?: number | null }).quantidade_vigente ?? null
+        setFinanceiro(await carregarFinanceiroDoContrato(id, m3c))
+      } catch {
+        setFinanceiro(null)
+      }
     } catch {
       /* opcional */
     }
@@ -924,6 +940,12 @@ export const ContratoDetalhePage: React.FC = () => {
           </CardContent>
         </Card>
       )}
+
+      {/* F2 — financeiro: notas do Omie, despesas e margem.
+          Fica DEPOIS da produção porque a ordem conta a história: primeiro o
+          contrato e o que ele prometeu, depois o que a fábrica fez, e por último
+          o que virou dinheiro. */}
+      <PainelFinanceiro financeiro={financeiro} />
     </div>
   )
 }
