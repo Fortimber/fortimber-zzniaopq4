@@ -453,7 +453,10 @@ export const ContratoDetalhePage: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs text-[#617169]">Volume do ROM</p>
-                {producao.volume_rom != null ? (
+                {/* O PocketBase devolve 0 onde não há número. Mostrar "0 m³"
+                    faz parecer que a produção informou zero — só exibe m³
+                    quando o ROM existe E o volume é maior que zero. */}
+                {producao.rom && producao.volume_rom != null && producao.volume_rom > 0 ? (
                   `${fmtNum(producao.volume_rom)} m³`
                 ) : (
                   <Badge variant="outline">—</Badge>
@@ -465,12 +468,15 @@ export const ContratoDetalhePage: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs text-[#617169]">CoC aprovada</p>
-                {producao.coc_aprovada === true ? (
+                {/* Mesma armadilha do nulo: `false` no banco pode significar
+                    "ainda não decidido". Sem CoC registrada, o estado é
+                    PENDENTE — nunca "reprovada", que é uma decisão do cliente. */}
+                {!producao.coc ? (
+                  <Badge variant="outline">—</Badge>
+                ) : producao.coc_aprovada === true ? (
                   <Badge className="bg-green-100 text-green-800">aprovada</Badge>
-                ) : producao.coc_aprovada === false ? (
-                  <Badge variant="destructive">reprovada</Badge>
                 ) : (
-                  <Badge variant="outline">pendente</Badge>
+                  <Badge variant="outline">aguardando cliente</Badge>
                 )}
               </div>
             </div>
