@@ -280,13 +280,17 @@ routerAdd(
 
       try {
         $app.save(rec)
-        if (novo) relatorio.notas.criadas++
-        else relatorio.notas.atualizadas++
+        // ATENÇÃO ao nome: o contador é `atualizadas` (feminino, "despesa
+        // atualizada"). Escrever `atualizados` criava uma propriedade NOVA com
+        // `undefined`, e `undefined++` = NaN — o relatório inteiro falhava ao
+        // serializar e o reenvio respondia 200 com corpo VAZIO. Um detalhe de
+        // concordância derrubava a idempotência de forma invisível.
+        if (novo) relatorio.despesas.criadas++
+        else relatorio.despesas.atualizadas++
       } catch (err) {
-        relatorio.problemas.push('nota ' + numero + ': ' + String(err).slice(0, 120))
+        relatorio.problemas.push('despesa ' + (omieId || integracao) + ': ' + String(err).slice(0, 120))
+        continue
       }
-    }
-
     // =====================================================================
     // 3. DESPESAS + ANÁLISE DE VÍNCULO (regra A)
     // =====================================================================
