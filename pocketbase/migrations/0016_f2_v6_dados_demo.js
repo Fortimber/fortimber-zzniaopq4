@@ -17,6 +17,26 @@
 migrate(
   (app) => {
     // =====================================================================
+    // 0. Corrige o enum de `estado` de despesa_notas.
+    // A 0015 criou o campo sem `sem_vinculo`, mas o núcleo (omie6.ts) tem 5
+    // estados: sugerido, confirmado, divergente, indeterminado e sem_vinculo.
+    // Um estado que existe no código e não existe no banco viraria erro em
+    // runtime — melhor consertar aqui, onde a lacuna aparece.
+    // (A 0015 também foi corrigida, para instalações novas já nascerem certas.)
+    // =====================================================================
+    try {
+      const vinCol0 = app.findCollectionByNameOrId('despesa_notas')
+      const campoEstado = vinCol0.fields.getByName('estado')
+      if (campoEstado) {
+        const valores = ['sugerido', 'confirmado', 'divergente', 'indeterminado', 'sem_vinculo']
+        campoEstado.values = valores
+        app.save(vinCol0)
+      }
+    } catch (e) {
+      $app.logger().warn('0016: não foi possível ajustar o enum de estado', 'erro', String(e))
+    }
+
+    // =====================================================================
     // 1. Backfill do escopo dos projetos (os dois namespaces do Omie)
     // =====================================================================
     const projCol = app.findCollectionByNameOrId('projetos_omie')

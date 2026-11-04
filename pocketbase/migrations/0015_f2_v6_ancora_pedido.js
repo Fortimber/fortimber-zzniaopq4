@@ -128,7 +128,10 @@ migrate(
           name: 'estado',
           type: 'select',
           required: true,
-          values: ['sugerido', 'confirmado', 'divergente', 'indeterminado'],
+          // os 5 estados do núcleo omie6.ts — inclui sem_vinculo (despesa sem
+          // nenhuma referência a nota), que não é o mesmo que indeterminado
+          // (tem referência, mas ilegível)
+          values: ['sugerido', 'confirmado', 'divergente', 'indeterminado', 'sem_vinculo'],
           maxSelect: 1,
         },
         {
