@@ -252,11 +252,20 @@ export const Omie: React.FC = () => {
               </p>
             </CardContent>
           </Card>
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm text-[#617169]">Despesa confirmada</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="text-2xl font-semibold">{brl(painel.totais.despesa_confirmada)}</p>
+              <p className="text-xs text-[#617169]">só o que uma pessoa confirmou</p>
+            </CardContent>
+          </Card>
           {/* Margem: quando NADA foi confirmado e existe despesa pendente, mostrar
               100% seria repetir a armadilha do "100% falso" (a OS sem despesa que
               parecia margem cheia). Aqui a margem é declarada NÃO APURADA até que
-              ao menos uma despesa esteja confirmada — e o cenário pessimista
-              aparece ao lado, para a diretoria ver o intervalo real. */}
+              ao menos uma despesa esteja confirmada — e o cenário otimista aparece
+              ao lado, para a diretoria ver o intervalo real. */}
           <Card className={margemNaoApurada ? 'border-gray-300' : ''}>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm text-[#617169]">Margem apurada</CardTitle>
@@ -281,17 +290,6 @@ export const Omie: React.FC = () => {
                   </p>
                 </>
               )}
-            </CardContent>
-          </Card>{' '}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm text-[#617169]">Margem apurada</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-2xl font-semibold">{brl(painel.totais.margem)}</p>
-              <p className="text-xs text-[#617169]">
-                {pct(painel.totais.margem_percentual)} da receita
-              </p>
             </CardContent>
           </Card>
           <Card className={painel.totais.despesa_pendente > 0 ? 'border-blue-300' : ''}>
