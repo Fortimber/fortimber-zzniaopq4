@@ -197,8 +197,12 @@ migrate(
       nf.set('contrato_codigo', 'TP-12223-BC')
       nf.set('linha_negocio', '1.1.5 Venda Exportação')
       if (contratoId) nf.set('contrato_id', contratoId)
-      // chave de acesso de 44 dígitos (formato ANEXO, fictícia)
-      nf.set('chave_nfe', '3526091234567800019955001000004978' + String(100000000 + i).slice(0, 8))
+      // Chave de acesso de 44 dígitos, fictícia mas ÚNICA POR CONSTRUÇÃO:
+      // 30 dígitos fixos (UF/ano/CNPJ/modelo/série) + 14 dígitos que variam
+      // com o índice. Não depende de sorte nem de recorte de string.
+      const prefixo = '352609123456780001995500100000' // 30 dígitos
+      const sufixo = String(10000000000000 + i) // 14 dígitos
+      nf.set('chave_nfe', prefixo + sufixo)
       app.save(nf)
       idPorNumero[s.numero] = nf.id
     })
