@@ -637,19 +637,25 @@ routerAdd(
         })
       } else if (resultado.estado === 'ambiguo') {
         relatorio.ambiguos++
-        relatorio.fila.push({
+        // ESPELHO do objeto que vai para a fila: precisa levar `familias` e
+        // `orientacao`, senão a tela recebe só o motivo e não consegue montar
+        // o desempate em dois passos (63 opções viram 10 famílias).
+        const itemAmbiguo = {
           pedidoId: p.id,
           numeroPedido: pedido.codigoPedido,
           cliente: pedido.cliente,
           volume: pedido.volume,
           estado: 'ambiguo',
           motivo: resultado.motivo,
-          candidatos: resultado.candidatos.map((x) => ({
+          candidatos: (resultado.candidatos || []).map((x) => ({
             codigo: x.codigo,
             contratoId: x.contratoId,
             score: x.score,
           })),
-        })
+        }
+        if (resultado.familias) itemAmbiguo.familias = resultado.familias
+        if (resultado.orientacao) itemAmbiguo.orientacao = resultado.orientacao
+        relatorio.fila.push(itemAmbiguo)
       } else {
         relatorio.semCandidato++
         relatorio.semSugestao.push({
