@@ -201,9 +201,25 @@ export const ContratoDetalhePage: React.FC = () => {
       // o financeiro é independente do resto: se falhar, a tela continua
       try {
         const cAtual = await obterContrato(id)
-        const m3c =
-          (cAtual as unknown as { quantidade_vigente?: number | null }).quantidade_vigente ?? null
-        setFinanceiro(await carregarFinanceiroDoContrato(id, m3c))
+        // O VOLUME DO CONTRATO É `m3_contrato`, não `quantidade_vigente`.
+        //
+        // `quantidade_vigente` é o volume do ITEM de contrato (collection
+        // contratos_itens), não do contrato. Ler o campo errado fazia o painel
+        // dizer "contrato sem volume" num contrato de 32,061 m³ — e a barra de
+        // faturado/contratado sumia.
+        //
+        // Aceito os dois na ordem certa porque a série de telas anteriores usa
+        // `quantidade_vigente` no detalhe: se alguém recarregar aquele campo, o
+        // painel não quebra.
+        const bruto = cAtual as unknown as {
+          m3_contrato?: number | string | null
+          quantidade_vigente?: number | string | null
+        }
+        const escolhido = bruto.m3_contrato ?? bruto.quantidade_vigente ?? null
+        const m3c = escolhido == null || escolhido === '' ? null : Number(escolhido)
+        setFinanceiro(
+          await carregarFinanceiroDoContrato(id, Number.isFinite(m3c as number) ? m3c : null),
+        )
       } catch {
         setFinanceiro(null)
       }
