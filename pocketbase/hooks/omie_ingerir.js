@@ -270,7 +270,25 @@ routerAdd(
       if (fat !== null) rec.set('faturado', fat)
       const dFat = dataHoraISO(infCad.dFat)
       if (dFat) rec.set('data_faturamento', dFat)
-      const vt = num(cab.valor_total_pedido || infAd.valor_total_pedido)
+      // O VALOR NÃO ESTÁ ONDE O CÓDIGO PROCURAVA.
+      //
+      // BUG REAL (04/11/2026): a linha anterior lia `cabecalho.valor_total_pedido`
+      // e `informacoes_adicionais.valor_total_pedido` — nenhum dos dois existe
+      // no payload. O valor real vem em `total_pedido.valor_total_pedido`
+      // (verificado: 84318.84 num pedido de 19,072 m³). Resultado: TODOS os
+      // 1.061 pedidos entraram com valor_total = 0, e a tela não mostrava
+      // receita nenhuma.
+      //
+      // Aceito as três origens, na ordem do mais específico ao mais genérico,
+      // porque a API muda de versão: total_pedido (atual), cabecalho, e o
+      // bloco de mercadorias como último recurso.
+      const tot = bruto.total_pedido || {}
+      const vt = num(
+        tot.valor_total_pedido ||
+          tot.valor_mercadorias ||
+          cab.valor_total_pedido ||
+          infAd.valor_total_pedido,
+      )
       if (vt !== null) rec.set('valor_total', vt)
       const cc = num(cab.codigo_cliente)
       if (cc !== null) rec.set('cliente_codigo', cc)
@@ -314,12 +332,28 @@ routerAdd(
 
     for (let i = 0; i < notasBrutas.length; i++) {
       const bruto = notasBrutas[i] || {}
-      const cab = bruto.cabec_res || {}
+      // NOMES REAIS DA API (verificado 04/11/2026 contra ListarNF):
+      //   ide.nNF, ide.cSerie/ide.serie, ide.dEmi, ide.cDeneg
+      //   total.ICMSTot.vNF / .vProd
+      //   compl.nIdNF, compl.cChaveNFe, compl.nIdPedido
+      //
+      // O código anterior lia `cabec_res` / `totais` / `cab.cNumNF` / `totais.vNF`
+      // — nenhum desses nomes existe no payload. Resultado: toda nota entrava
+      // sem número e sem valor, e caía em "nota sem número nem nIdNF —
+      // descartada". Era por isso que o banco tinha 3 notas num universo de
+      // 4.054.
+      //
+      // Aceito os dois vocabulários porque o Omie tem versões: `cabec_res`
+      // (antigo) e `ide` (real).
+      const ide = bruto.ide || {}
+      const cab = bruto.cabec_res || ide
       const compl = bruto.compl || {}
-      const totais = bruto.totais || {}
+      const tot = bruto.total || {}
+      const icms = tot.ICMSTot || {}
+      const totais = bruto.totais || icms
 
       const nIdNf = num(cab.nIdNF || compl.nIdNF)
-      const numero = tex(cab.cNumNF, 15)
+      const numero = tex(cab.cNumNF || ide.nNF, 15)
       if (!numero && !nIdNf) {
         relatorio.problemas.push('nota sem número nem nIdNF (posição ' + i + ') — descartada')
         continue
@@ -362,15 +396,21 @@ routerAdd(
 
       if (nIdNf !== null) rec.set('n_id_nf', nIdNf)
       rec.set('numero_nf', numero)
-      rec.set('serie', tex(cab.cSerieNF, 6))
-      if (chave) rec.set('chave_nfe', chave)
-      const valor = num(totais.vNF)
+      rec.set('serie', tex(cab.cSerieNF || ide.serie, 6))
+      // a chave vem em compl.cChaveNFe na API real
+      const chaveReal = chave && chave.length === 44 ? chave : tex(compl.cChaveNFe, 44)
+      if (chaveReal) rec.set('chave_nfe', chaveReal)
+      // valor: total.ICMSTot.vNF na API real; totais.vNF no vocabulário antigo
+      const valor = num(totais.vNF || icms.vNF || icms.vProd)
       if (valor !== null) rec.set('valor', valor)
-      const liq = num(totais.vLiq)
+      const liq = num(totais.vLiq || icms.vNF)
       if (liq !== null) rec.set('valor_liquido', liq)
-      const dEmi = dataISO(cab.dEmi)
+      const dEmi = dataISO(cab.dEmi || ide.dEmi)
       if (dEmi) rec.set('data_emissao', dEmi + ' 00:00:00.000Z')
-      rec.set('status', statusNota(cab.cStatus))
+      // denegada/cancelada vêm em ide.cDeneg ('S'/'N') e ide.dCan
+      const deneg = String(ide.cDeneg || '').toUpperCase() === 'S'
+      const cancelada = !!String(ide.dCan || '').trim()
+      rec.set('status', deneg ? 'cancelada' : cancelada ? 'cancelada' : statusNota(cab.cStatus))
 
       if (pedido) {
         rec.set('pedido_id', pedido.id)
