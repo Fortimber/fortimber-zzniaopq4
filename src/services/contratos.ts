@@ -354,6 +354,103 @@ export async function salvarValores(contratoId: string, valores: ValorContrato[]
   }
 }
 
+/** Trilha de aprovação de um contrato. */
+export interface TrilhaContrato {
+  processo_etapa: string
+  analisado_por: string
+  analisado_em: string
+  aprovado_por: string
+  aprovado_em: string
+  enviado_producao_em: string
+  observacao_aprovacao: string
+}
+
+export async function carregarTrilha(contratoId: string): Promise<TrilhaContrato> {
+  const c = (await pb.collection('contratos').getOne(contratoId)) as unknown as Record<
+    string,
+    unknown
+  >
+  return {
+    processo_etapa: String(c.processo_etapa ?? ''),
+    analisado_por: String(c.analisado_por ?? ''),
+    analisado_em: String(c.analisado_em ?? ''),
+    aprovado_por: String(c.aprovado_por ?? ''),
+    aprovado_em: String(c.aprovado_em ?? ''),
+    enviado_producao_em: String(c.enviado_producao_em ?? ''),
+    observacao_aprovacao: String(c.observacao_aprovacao ?? ''),
+  }
+}
+
+/** Move a etapa de aprovação, gravando quem e quando. */
+export async function moverEtapa(
+  contratoId: string,
+  etapa: 'analisado' | 'aprovado' | 'enviado_producao',
+  autor: string,
+  observacao = '',
+): Promise<void> {
+  const agora = new Date().toISOString()
+  const dados: Record<string, unknown> = { processo_etapa: etapa }
+
+  if (etapa === 'analisado') {
+    dados.analisado_por = autor
+    dados.analisado_em = agora
+    dados.aprovado_por = ''
+    dados.aprovado_em = ''
+    dados.enviado_producao_em = ''
+  } else if (etapa === 'aprovado') {
+    dados.aprovado_por = autor
+    dados.aprovado_em = agora
+  } else {
+    dados.enviado_producao_em = agora
+  }
+  if (observacao) dados.observacao_aprovacao = observacao
+
+  await pb.collection('contratos').update(contratoId, dados)
+}
+
+/** Reprova: volta para analisado com motivo registrado. */
+export async function reprovarContrato(
+  contratoId: string,
+  autor: string,
+  motivo: string,
+): Promise<void> {
+  if (!motivo || !motivo.trim()) throw new Error('A reprovação precisa de um motivo.')
+  const agora = new Date().toISOString()
+  await pb.collection('contratos').update(contratoId, {
+    processo_etapa: 'analisado',
+    analisado_por: autor,
+    analisado_em: agora,
+    aprovado_por: '',
+    aprovado_em: '',
+    enviado_producao_em: '',
+    observacao_aprovacao: 'REPROVADO: ' + motivo.trim(),
+  })
+}
+
+/** Atualiza os dados editáveis do contrato. */
+export async function atualizarContrato(
+  contratoId: string,
+  dados: {
+    m3_contrato?: number
+    cliente?: string
+    importador?: string
+    especie?: string
+    produto?: string
+    local?: string
+    representante?: string
+    prazo_fim?: string
+    observacao?: string
+  },
+): Promise<void> {
+  const payload: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(dados)) {
+    if (v === undefined) continue
+    payload[k] = k === 'prazo_fim' && v ? `${v} 00:00:00.000Z` : v
+  }
+  if (Object.keys(payload).length === 0) return
+  await pb.collection('contratos').update(contratoId, payload)
+}
+
 /** Gera o próximo código de contrato mãe, na sequência do ano. */
 export async function sugerirCodigoContrato(prefixo = 'IK'): Promise<string> {
   const ano = String(new Date().getFullYear()).slice(2)

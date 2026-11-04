@@ -1,6 +1,19 @@
 import React, { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { obterContrato, type ContratoDetalhe } from '@/services/contratos'
+import pb from '@/lib/pocketbase/client'
+import {
+  obterContrato,
+  carregarTrilha,
+  moverEtapa,
+  reprovarContrato,
+  atualizarContrato,
+  carregarFilhos,
+  type ContratoDetalhe,
+  type TrilhaContrato,
+  type SaldoDesdobrar,
+} from '@/services/contratos'
+import { Input } from '@/components/ui/input'
+import { Check, Pencil, X } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -77,6 +90,132 @@ export const ContratoDetalhePage: React.FC = () => {
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
 
+  // ---- aprovação ----
+  const [trilha, setTrilha] = useState<TrilhaContrato | null>(null)
+  const [motivoReprovacao, setMotivoReprovacao] = useState('')
+  const [mostrarReprovar, setMostrarReprovar] = useState(false)
+  const [agindo, setAtingindo] = useState(false)
+  const [aviso, setAviso] = useState('')
+
+  // ---- edição ----
+  const [editando, setEditando] = useState(false)
+  const [eVolume, setEVolume] = useState('')
+  const [eCliente, setECliente] = useState('')
+  const [eEspecie, setEEspecie] = useState('')
+  const [eObservacao, setEObservacao] = useState('')
+  const [saldo, setSaldo] = useState<SaldoDesdobrar | null>(null)
+  const [problemasEdicao, setProblemasEdicao] = useState<string[]>([])
+  const [avisosEdicao, setAvisosEdicao] = useState<string[]>([])
+
+  const eu = () => String(pb.authStore.record?.email || pb.authStore.record?.name || 'operador')
+  const meuPapel = () => String(pb.authStore.record?.role || '')
+
+  const carregarTudo = async () => {
+    if (!id) return
+    try {
+      const t = await carregarTrilha(id)
+      setTrilha(t)
+      const { saldo: s } = await carregarFilhos(id)
+      setSaldo(s)
+    } catch {
+      /* opcional */
+    }
+  }
+
+  const abrirEdicao = () => {
+    if (!c) return
+    setEVolume(String(c.quantidade_vigente ?? ''))
+    setECliente(c.cliente ?? '')
+    setEEspecie(c.especie ?? '')
+    setEObservacao('')
+    setProblemasEdicao([])
+    setAvisosEdicao([])
+    setEditando(true)
+  }
+
+  /**
+   * Valida a edição ANTES de enviar. A regra que importa: o volume da mãe não
+   * pode ficar abaixo do que já foi desdobrado em filhos ativos — senão nasce
+   * filho sem lastro e ninguém descobre até tentar faturar.
+   */
+  const salvarEdicao = async () => {
+    if (!c || !id) return
+    const problemas: string[] = []
+    const avisos: string[] = []
+
+    const novoVolume = Number(String(eVolume).replace(',', '.'))
+    const desdobrado = saldo?.m3_desdobrado ?? 0
+
+    if (!isFinite(novoVolume) || novoVolume <= 0) {
+      problemas.push('O volume contratado precisa ser maior que zero.')
+    } else if (novoVolume < desdobrado) {
+      problemas.push(
+        `O contrato já tem ${desdobrado.toLocaleString('pt-BR')} m³ desdobrados em filhos. ` +
+          `Reduzir para ${novoVolume} m³ deixaria ${(desdobrado - novoVolume).toLocaleString('pt-BR')} m³ sem lastro. ` +
+          'Ajuste ou cancele os filhos antes.',
+      )
+    } else if (novoVolume > (c.quantidade_vigente ?? 0)) {
+      avisos.push('O volume aumentou — o saldo a desdobrar cresce.')
+    }
+
+    if (!eCliente.trim()) problemas.push('O cliente não pode ficar vazio.')
+    if (!eEspecie.trim()) problemas.push('A espécie não pode ficar vazia.')
+
+    setProblemasEdicao(problemas)
+    setAvisosEdicao(avisos)
+    if (problemas.length > 0) return
+
+    setAtingindo(true)
+    try {
+      await atualizarContrato(id, {
+        m3_contrato: novoVolume,
+        cliente: eCliente.trim(),
+        especie: eEspecie.trim(),
+        observacao: eObservacao || undefined,
+      })
+      setEditando(false)
+      setAviso('Contrato atualizado.')
+      await carregar()
+      await carregarTudo()
+    } catch (e) {
+      setProblemasEdicao(['Não foi possível salvar: ' + (e as Error).message])
+    } finally {
+      setAtingindo(false)
+    }
+  }
+
+  const mover = async (etapa: 'analisado' | 'aprovado' | 'enviado_producao') => {
+    if (!id) return
+    setAtingindo(true)
+    setErro('')
+    try {
+      await moverEtapa(id, etapa, eu())
+      setAviso('Etapa atualizada.')
+      await carregarTudo()
+    } catch (e) {
+      setErro('Não foi possível mover a etapa: ' + (e as Error).message)
+    } finally {
+      setAtingindo(false)
+    }
+  }
+
+  const reprovar = async () => {
+    if (!id) return
+    setAtingindo(true)
+    setErro('')
+    try {
+      await reprovarContrato(id, eu(), motivoReprovacao)
+      setMostrarReprovar(false)
+      setMotivoReprovacao('')
+      setAviso('Contrato reprovado — voltou para a fila de análise.')
+      await carregarTudo()
+    } catch (e) {
+      setErro('Não foi possível reprovar: ' + (e as Error).message)
+    } finally {
+      setAtingindo(false)
+    }
+  }
+
   const carregar = async () => {
     if (!id) return
     setCarregando(true)
@@ -96,6 +235,7 @@ export const ContratoDetalhePage: React.FC = () => {
 
   useEffect(() => {
     void carregar() /* eslint-disable-line react-hooks/exhaustive-deps */
+    void carregarTudo() /* eslint-disable-line react-hooks/exhaustive-deps */
   }, [id])
 
   if (carregando) {
@@ -176,6 +316,233 @@ export const ContratoDetalhePage: React.FC = () => {
           </div>
         </CardContent>
       </Card>
+
+      {aviso && (
+        <Card className="border-green-300 bg-green-50">
+          <CardContent className="pt-4 text-sm">{aviso}</CardContent>
+        </Card>
+      )}
+      {erro && (
+        <Card className="border-red-300 bg-red-50">
+          <CardContent className="pt-4 text-sm text-red-700">{erro}</CardContent>
+        </Card>
+      )}
+
+      {/* ---------- Aprovação: o começo do fluxo ---------- */}
+      {trilha && (
+        <Card className={trilha.aprovado_em ? 'border-[#34785A]' : 'border-amber-300'}>
+          <CardHeader>
+            <CardTitle className="text-base">
+              Aprovação
+              <span className="ml-2 text-sm font-normal text-[#617169]">
+                {trilha.enviado_producao_em
+                  ? 'enviado para produção'
+                  : trilha.aprovado_em
+                    ? 'aprovado — falta enviar para produção'
+                    : trilha.analisado_em
+                      ? 'analisado — aguardando aprovação'
+                      : 'recebido — aguardando análise'}
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {/* linha do tempo */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {[
+                { k: 'recebido', ok: true, quando: '', quem: '' },
+                {
+                  k: 'analisado',
+                  ok: !!trilha.analisado_em,
+                  quando: trilha.analisado_em,
+                  quem: trilha.analisado_por,
+                },
+                {
+                  k: 'aprovado',
+                  ok: !!trilha.aprovado_em,
+                  quando: trilha.aprovado_em,
+                  quem: trilha.aprovado_por,
+                },
+                {
+                  k: 'enviado_producao',
+                  ok: !!trilha.enviado_producao_em,
+                  quando: trilha.enviado_producao_em,
+                  quem: '',
+                },
+              ].map((e, i) => (
+                <React.Fragment key={e.k}>
+                  {i > 0 && <span className="text-[#617169]">→</span>}
+                  <span
+                    className={`px-2 py-0.5 rounded ${
+                      e.ok ? 'bg-[#34785A] text-white' : 'bg-gray-200 text-gray-600'
+                    }`}
+                    title={e.quem ? `${e.quem} em ${fmtDataHora(e.quando)}` : ''}
+                  >
+                    {e.ok ? '✓ ' : ''}
+                    {e.k === 'enviado_producao' ? 'produção' : e.k}
+                  </span>
+                </React.Fragment>
+              ))}
+            </div>
+
+            {trilha.observacao_aprovacao && (
+              <p
+                className={`text-xs ${
+                  trilha.observacao_aprovacao.startsWith('REPROVADO')
+                    ? 'text-red-700'
+                    : 'text-[#617169]'
+                }`}
+              >
+                {trilha.observacao_aprovacao}
+              </p>
+            )}
+
+            {/* ações disponíveis para a etapa atual */}
+            <div className="flex flex-wrap gap-2">
+              {!trilha.analisado_em && (
+                <Button size="sm" onClick={() => void mover('analisado')} disabled={agindo}>
+                  <Check className="h-4 w-4 mr-1" /> Marcar como analisado
+                </Button>
+              )}
+              {trilha.analisado_em && !trilha.aprovado_em && (
+                <>
+                  {meuPapel() === 'admin' ? (
+                    <Button size="sm" onClick={() => void mover('aprovado')} disabled={agindo}>
+                      <Check className="h-4 w-4 mr-1" /> Aprovar
+                    </Button>
+                  ) : (
+                    <p className="text-xs text-[#617169] self-center">
+                      A aprovação é feita por um administrador.
+                    </p>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setMostrarReprovar(!mostrarReprovar)}
+                    disabled={agindo}
+                  >
+                    <X className="h-4 w-4 mr-1" /> Reprovar
+                  </Button>
+                </>
+              )}
+              {trilha.aprovado_em && !trilha.enviado_producao_em && (
+                <Button size="sm" onClick={() => void mover('enviado_producao')} disabled={agindo}>
+                  <Check className="h-4 w-4 mr-1" /> Enviar para produção
+                </Button>
+              )}
+            </div>
+
+            {mostrarReprovar && (
+              <div className="border rounded-lg p-3 space-y-2 bg-red-50">
+                <p className="text-xs text-red-800">
+                  Reprovar devolve o contrato para análise. O motivo é obrigatório — é o que orienta
+                  a correção.
+                </p>
+                <Input
+                  value={motivoReprovacao}
+                  onChange={(e) => setMotivoReprovacao(e.target.value)}
+                  placeholder="O que precisa ser corrigido?"
+                  className="text-sm"
+                />
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => void reprovar()}
+                    disabled={agindo || !motivoReprovacao.trim()}
+                  >
+                    Confirmar reprovação
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setMostrarReprovar(false)}>
+                    Cancelar
+                  </Button>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ---------- Edição ---------- */}
+      {editando ? (
+        <Card className="border-[#34785A]">
+          <CardHeader>
+            <CardTitle className="text-base">Editar contrato</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Volume contratado (m³)</label>
+                <Input
+                  value={eVolume}
+                  onChange={(ev) => setEVolume(ev.target.value)}
+                  className="text-sm"
+                />
+                {saldo && saldo.m3_desdobrado > 0 && (
+                  <p className="text-[11px] text-[#617169]">
+                    Já desdobrado: {saldo.m3_desdobrado.toLocaleString('pt-BR')} m³ em{' '}
+                    {saldo.qtd_filhos} filho(s). O volume não pode ficar abaixo disso.
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Cliente</label>
+                <Input
+                  value={eCliente}
+                  onChange={(ev) => setECliente(ev.target.value)}
+                  className="text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Espécie</label>
+                <Input
+                  value={eEspecie}
+                  onChange={(ev) => setEEspecie(ev.target.value)}
+                  className="text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Motivo da alteração</label>
+                <Input
+                  value={eObservacao}
+                  onChange={(ev) => setEObservacao(ev.target.value)}
+                  placeholder="Ex.: volume corrigido conforme pedido"
+                  className="text-sm"
+                />
+              </div>
+            </div>
+
+            {problemasEdicao.length > 0 && (
+              <div className="border border-red-300 bg-red-50 rounded p-2 space-y-1">
+                {problemasEdicao.map((p, i) => (
+                  <p key={i} className="text-xs text-red-700">
+                    {p}
+                  </p>
+                ))}
+              </div>
+            )}
+            {avisosEdicao.map((a, i) => (
+              <p key={i} className="text-xs text-amber-700">
+                ⚠ {a}
+              </p>
+            ))}
+
+            <div className="flex gap-2">
+              <Button onClick={() => void salvarEdicao()} disabled={agindo}>
+                {agindo ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+                Salvar alterações
+              </Button>
+              <Button variant="outline" onClick={() => setEditando(false)}>
+                Cancelar
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="flex justify-end">
+          <Button variant="outline" size="sm" onClick={abrirEdicao}>
+            <Pencil className="h-4 w-4 mr-1" /> Editar contrato
+          </Button>
+        </div>
+      )}
 
       {/* Quantidades lado a lado — produzido ≠ entregue (SPEC §6.4) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
