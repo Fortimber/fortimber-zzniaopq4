@@ -175,8 +175,21 @@ routerAdd(
       pedidos = $app.findRecordsByFilter('pedidos', 'contrato_id = ""', '-codigo_pedido', limite, 0)
     }
 
+    // Pesos somam 1,0, mas o PERFIL de cada sinal não é o mesmo:
+    //  - cliente e espécie IDENTIFICAM (eliminam quem não é);
+    //  - volume e janela CONFIRMAM (só quem passa nos dois é sugestão).
+    //
+    // Por isso o mínimo é 0,80 e não 0,55. Com 0,55, cliente + espécie
+    // sozinhos já passavam — e "o cliente compra essa espécie" não é o mesmo
+    // que "é este contrato". Numa empresa com 4 filhos do mesmo cliente e da
+    // mesma espécie (o caso real TP-12223-BC), essa diferença é a diferença
+    // entre sugerir e adivinhar.
+    //
+    // Com 0,80 exige-se cliente + espécie + pelo menos um dos dois
+    // confirmadores. Sem volume E sem data, o máximo é 0,65 — e o pedido fica
+    // em "sem sugestão", com o motivo, para um humano olhar.
     const PESOS = { cliente: 0.4, especie: 0.25, volume: 0.25, janela: 0.1 }
-    const MINIMO = 0.55
+    const MINIMO = 0.8
     const EMPATE = 0.08
     const tolerancia = (m3) => Math.max(1, Math.abs(m3) * 0.02)
 
