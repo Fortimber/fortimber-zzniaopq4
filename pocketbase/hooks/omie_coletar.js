@@ -104,7 +104,15 @@ routerAdd(
       pedidos: {
         endpoint: 'https://app.omie.com.br/api/v1/produtos/pedido/',
         metodo: 'ListarPedidos',
-        campoData: 'dDtPrevisao',
+        // ListarPedidos NÃO ACEITA FILTRO DE DATA. Testado em 04/11/2026 com
+        // dDtPrevisao/dDtEmissao/dDtFaturamento/dDtCadastro, nos dois sentidos:
+        // todos devolvem "Tag [X] não faz parte da estrutura do tipo complexo".
+        //
+        // Isso é uma armadilha real: a versão anterior mandava dDtPrevisao_de e
+        // _ate porque o código *parecia* certo, e a coleta de pedidos falhava
+        // com "servidor" (HTTP 500 do Omie) sem ninguém notar — só as notas e
+        // despesas entravam. Campo null aqui = sem filtro, pagina tudo.
+        campoData: null,
         campoLista: 'pedido_venda_produto',
         campoTotalPaginas: 'nTotPaginas',
       },
@@ -294,7 +302,28 @@ routerAdd(
         // ok: acumula e vai para a próxima página
         totalPaginas = resposta.totalPaginas
         for (let i = 0; i < resposta.registros.length; i++) {
-          resultado[nome].push(resposta.registros[i])
+          const item = resposta.registros[i]
+
+          // JANELA APLICADA AQUI quando a API não filtra (pedidos).
+          //
+          // Sem isto, "coletar 30 dias" traria 1.325 pedidos de anos atrás — e
+          // o operador acharia que a janela funcionou. Filtrar do nosso lado é
+          // honesto: o número na resposta corresponde ao que foi pedido.
+          if (!recurso.campoData && nome === 'pedidos') {
+            const cab = item.cabecalho || {}
+            const dataTexto = cab.data_previsao || ''
+            const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(dataTexto))
+            if (m) {
+              const iso = m[3] + '-' + m[2] + '-' + m[1]
+              if (iso < de || iso > ate) {
+                continue // fora da janela: não acumula
+              }
+            }
+            // sem data legível: mantém, porque perder registro é pior que
+            // trazer um a mais — a ingestão marca como incompleto
+          }
+
+          resultado[nome].push(item)
           registros++
         }
         pagina++
