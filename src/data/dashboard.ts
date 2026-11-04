@@ -86,6 +86,14 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
     disabled: false,
     path: '/omie',
   },
+  {
+    id: 'faturamento',
+    label: 'Faturamento',
+    group: 'PRINCIPAL',
+    icon: 'Truck',
+    disabled: false,
+    path: '/faturamento',
+  },
 
   // OPERACIONAL
   {

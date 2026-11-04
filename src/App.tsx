@@ -10,6 +10,7 @@ import ContratoDetalhePage from './pages/ContratoDetalhe'
 import ContratoNovo from './pages/ContratoNovo'
 import Uat from './pages/Uat'
 import Omie from './pages/Omie'
+import Faturamento from './pages/Faturamento'
 import Layout from './components/Layout'
 
 // ONLY IMPORT AND RENDER WORKING PAGES, NEVER ADD PLACEHOLDER COMPONENTS OR PAGES IN THIS FILE
@@ -29,6 +30,7 @@ const App = () => (
           <Route path="/contratos/:id" element={<ContratoDetalhePage />} />
           <Route path="/uat" element={<Uat />} />
           <Route path="/omie" element={<Omie />} />
+          <Route path="/faturamento" element={<Faturamento />} />
           {/* Rotas desconhecidas caem no Index envolto pelo AppLayout */}
           <Route path="*" element={<Index />} />
         </Route>
