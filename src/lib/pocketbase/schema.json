@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-04T17:38:44.816Z",
+  "generatedAt": "2026-11-04T17:40:23.778Z",
   "collections": [
     {
       "name": "users",
@@ -1266,9 +1266,9 @@
       "apiRules": {
         "list": "@request.auth.id != ''",
         "view": "@request.auth.id != ''",
-        "create": null,
-        "update": null,
-        "delete": null
+        "create": "@request.auth.role = 'operador' || @request.auth.role = 'admin'",
+        "update": "@request.auth.role = 'operador' || @request.auth.role = 'admin'",
+        "delete": "@request.auth.role = 'admin'"
       },
       "fields": [
         {
