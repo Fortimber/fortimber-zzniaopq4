@@ -77,6 +77,8 @@ export const Faturamento: React.FC = () => {
   const [contratos, setContratos] = useState<ContratoOpcao[]>([])
   const [escolhaManual, setEscolhaManual] = useState<Record<string, string>>({})
   const [mostrarManual, setMostrarManual] = useState<Record<string, boolean>>({})
+  // qual família está aberta por pedido (desempate em dois passos)
+  const [familiaAberta, setFamiliaAberta] = useState<Record<string, string>>({})
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState('')
   const [ocupado, setOcupado] = useState(false)
@@ -445,35 +447,105 @@ export const Faturamento: React.FC = () => {
                   <Badge className="bg-amber-100 text-amber-800">empatado</Badge>
                 </div>
                 <p className="text-xs text-amber-800">{a.motivo}</p>
-                <div className="space-y-1">
-                  {a.candidatos?.map((c) => (
-                    <div
-                      key={c.contratoId}
-                      className="flex items-center justify-between gap-2 border rounded px-2 py-1"
-                    >
-                      <span className="text-sm">
-                        {c.codigo}{' '}
-                        <span className="text-xs text-[#617169]">
-                          {Math.round((c.score ?? 0) * 100)}%
-                        </span>
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={ocupado}
-                        onClick={() =>
-                          void confirmar({
-                            ...a,
-                            contratoId: c.contratoId,
-                            contratoSugerido: c.codigo,
-                          })
-                        }
+                {a.orientacao && (
+                  <p className="text-sm font-medium text-[#1A2E28]">{a.orientacao}</p>
+                )}
+                {a.familias && a.familias.length > 0 ? (
+                  <div className="space-y-2">
+                    {a.familias.map((f) => {
+                      const aberta = familiaAberta[a.pedidoId] === f.familia
+                      return (
+                        <div key={f.familia} className="border rounded-lg">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFamiliaAberta((m) => ({
+                                ...m,
+                                [a.pedidoId]: aberta ? '' : f.familia,
+                              }))
+                            }
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted/40"
+                          >
+                            <span className="text-sm font-medium">
+                              {f.familia}
+                              <span className="text-xs text-[#617169] font-normal ml-2">
+                                {f.candidatos.length} contrato(s)
+                                {f.m3Total != null ? ` · ${m3(f.m3Total)}` : ''}
+                              </span>
+                            </span>
+                            <Badge variant="outline">{Math.round(f.melhorScore * 100)}%</Badge>
+                          </button>
+                          {f.maeExcluida && (
+                            <p className="px-3 pb-1 text-xs text-[#617169]">
+                              O contrato mãe não aparece porque o faturamento é feito no filho.
+                            </p>
+                          )}
+                          {aberta && (
+                            <div className="px-3 pb-3 space-y-1">
+                              {f.candidatos.map((c) => (
+                                <div
+                                  key={c.contratoId}
+                                  className="flex items-center justify-between gap-2 border rounded px-2 py-1"
+                                >
+                                  <span className="text-sm">
+                                    {c.codigo}{' '}
+                                    <span className="text-xs text-[#617169]">
+                                      {Math.round((c.score ?? 0) * 100)}%
+                                    </span>
+                                  </span>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={ocupado}
+                                    onClick={() =>
+                                      void confirmar({
+                                        ...a,
+                                        contratoId: c.contratoId,
+                                        contratoSugerido: c.codigo,
+                                      })
+                                    }
+                                  >
+                                    É este
+                                  </Button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {a.candidatos?.map((c) => (
+                      <div
+                        key={c.contratoId}
+                        className="flex items-center justify-between gap-2 border rounded px-2 py-1"
                       >
-                        É este
-                      </Button>
-                    </div>
-                  ))}
-                </div>
+                        <span className="text-sm">
+                          {c.codigo}{' '}
+                          <span className="text-xs text-[#617169]">
+                            {Math.round((c.score ?? 0) * 100)}%
+                          </span>
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={ocupado}
+                          onClick={() =>
+                            void confirmar({
+                              ...a,
+                              contratoId: c.contratoId,
+                              contratoSugerido: c.codigo,
+                            })
+                          }
+                        >
+                          É este
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -482,6 +554,7 @@ export const Faturamento: React.FC = () => {
                 >
                   Nenhum destes
                 </Button>
+                {/* fecha o ternário familias / lista simples */}
               </CardContent>
             </Card>
           ))}

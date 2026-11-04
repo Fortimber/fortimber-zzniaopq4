@@ -168,6 +168,16 @@ routerAdd(
      * distribuidora", que são empresas diferentes do mesmo grupo. Falso
      * positivo em cliente contamina receita — pior que não sugerir.
      */
+    /** Família do contrato: a parte antes de " / ". */
+    const familiaDoCodigo = (codigo) => {
+      const c = String(codigo == null ? '' : codigo).trim()
+      const i = c.indexOf('/')
+      return (i > 0 ? c.slice(0, i) : c).trim()
+    }
+
+    /** Filho é quem tem o separador de desdobramento no código. */
+    const ehFilho = (codigo) => String(codigo == null ? '' : codigo).indexOf('/') >= 0
+
     const mesmoCliente = (a, b) => {
       const pa = nucleoCliente(a)
       const pb = nucleoCliente(b)
@@ -476,14 +486,113 @@ routerAdd(
           const primeiro = elegiveis[0]
           const empatados = elegiveis.filter((x) => primeiro.score - x.score < EMPATE)
           if (empatados.length > 1) {
-            resultado = {
-              estado: 'ambiguo',
-              candidatos: empatados.slice(0, 5),
-              motivo:
-                empatados.length +
-                ' contratos praticamente empatados (' +
-                empatados.map((x) => x.codigo + ': ' + Math.round(x.score * 100) + '%').join(', ') +
-                ') — escolha qual é o certo',
+            // EMPATE GRANDE: agrupa por família (caso real: 63 contratos da
+            // GWW empatados a 88%). Listar 63 é o mesmo que não listar; a mãe
+            // sai da disputa quando tem filho ativo, porque o faturamento é no
+            // filho.
+            if (empatados.length > 3) {
+              const mapaFam = {}
+              for (const x of empatados) {
+                const fam = familiaDoCodigo(x.codigo)
+                if (!mapaFam[fam]) mapaFam[fam] = []
+                mapaFam[fam].push(x)
+              }
+              const familiasSaida = []
+              for (const fam in mapaFam) {
+                const lista = mapaFam[fam]
+                const temFilho = lista.some((x) => ehFilho(x.codigo))
+                let filhosAtivos = 0
+                for (let ci2 = 0; ci2 < catalogo.length; ci2++) {
+                  const cc = catalogo[ci2]
+                  if (cc.atendido) continue
+                  if (ehFilho(cc.codigo) && familiaDoCodigo(cc.codigo) === fam) filhosAtivos++
+                }
+                let efetivos = lista
+                let maeExcluida = false
+                if (temFilho && filhosAtivos > 0) {
+                  const so = lista.filter((x) => ehFilho(x.codigo))
+                  if (so.length > 0) {
+                    maeExcluida = so.length < lista.length
+                    efetivos = so
+                  }
+                }
+                let m3Total = 0
+                let temM3 = true
+                for (const x of efetivos) {
+                  let orig = null
+                  for (let ci3 = 0; ci3 < catalogo.length; ci3++) {
+                    if (catalogo[ci3].id === x.contratoId) {
+                      orig = catalogo[ci3]
+                      break
+                    }
+                  }
+                  if (!orig || orig.m3 == null) {
+                    temM3 = false
+                    break
+                  }
+                  m3Total += orig.m3
+                }
+                const melhor = efetivos.reduce((m, x) => (x.score > m ? x.score : m), 0)
+                familiasSaida.push({
+                  familia: fam,
+                  candidatos: efetivos
+                    .slice()
+                    .sort((a, b) => b.score - a.score || (a.codigo < b.codigo ? -1 : 1)),
+                  melhorScore: melhor,
+                  m3Total: temM3 ? Math.round(m3Total * 1000) / 1000 : null,
+                  maeDisputando: efetivos.some((x) => !ehFilho(x.codigo)),
+                  maeExcluida: maeExcluida,
+                })
+              }
+              familiasSaida.sort(
+                (a, b) => b.melhorScore - a.melhorScore || (a.familia < b.familia ? -1 : 1),
+              )
+
+              let orientacao
+              if (familiasSaida.length === 1) {
+                const f0 = familiasSaida[0]
+                orientacao =
+                  f0.candidatos.length === 1
+                    ? 'Só um contrato compatível: ' +
+                      f0.candidatos[0].codigo +
+                      '. Confirme se é esse.'
+                    : 'Todos os candidatos são da família ' +
+                      f0.familia +
+                      ' (' +
+                      f0.candidatos.length +
+                      ' contratos). Escolha qual filho produziu esta carga.'
+              } else {
+                orientacao =
+                  familiasSaida.length +
+                  ' famílias compatíveis. Escolha primeiro a família ' +
+                  '(o contrato mãe) e depois o filho que produziu esta carga.'
+              }
+
+              resultado = {
+                estado: 'ambiguo',
+                candidatos: empatados.slice(0, 12),
+                familias: familiasSaida,
+                orientacao: orientacao,
+                motivo:
+                  empatados.length +
+                  ' contrato(s) praticamente empatado(s) a ' +
+                  Math.round((empatados[0].score || 0) * 100) +
+                  '% em ' +
+                  familiasSaida.length +
+                  ' família(s). Escolha a família e depois o filho',
+              }
+            } else {
+              resultado = {
+                estado: 'ambiguo',
+                candidatos: empatados.slice(0, 5),
+                motivo:
+                  empatados.length +
+                  ' contrato(s) praticamente empatado(s) (' +
+                  empatados
+                    .map((x) => x.codigo + ': ' + Math.round(x.score * 100) + '%')
+                    .join(', ') +
+                  ') — escolha qual é o certo',
+              }
             }
           } else {
             resultado = { estado: 'sugestao', candidato: primeiro, outros: elegiveis.slice(1, 4) }

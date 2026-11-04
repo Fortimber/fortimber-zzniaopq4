@@ -30,6 +30,22 @@ export interface SugestaoFila {
   estado?: 'ambiguo'
   motivo?: string
   candidatos?: { codigo: string; contratoId: string; score: number }[]
+  /** quando o empate é grande, os candidatos vêm agrupados por família */
+  familias?: FamiliaFila[]
+  /** o que a tela deve dizer, em uma frase */
+  orientacao?: string
+}
+
+/** Grupo de contratos da mesma família (mãe + filhos) que empataram. */
+export interface FamiliaFila {
+  familia: string
+  candidatos: { codigo: string; contratoId: string; score: number }[]
+  melhorScore: number
+  m3Total: number | null
+  /** a mãe está na disputa (família sem filho ativo) */
+  maeDisputando: boolean
+  /** a mãe foi excluída porque o faturamento é no filho */
+  maeExcluida: boolean
 }
 
 export interface SemSugestao {
