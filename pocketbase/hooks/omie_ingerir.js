@@ -442,7 +442,13 @@ routerAdd(
       const criterio = usaCampo ? 'documento_fiscal' : 'texto'
       if (usaCampo) relatorio.despesas.com_campo_fiscal++
 
-      // preserva o que humano assinou
+      // preserva o que humano assinou.
+      //
+      // DETALHE QUE CUSTOU UM TESTE VERMELHO: `preservados` é contado AQUI, no
+      // momento em que o vínculo é reconhecido como confirmado — antes de
+      // qualquer `continue` posterior. Contar depois do "já existe, pula"
+      // esconderia justamente o caso mais comum (reenvio sem mudança), e o
+      // relatório diria zero preservados quando na verdade preservou.
       const antigos = $app.findRecordsByFilter('despesa_notas', 'despesa_id = {:d}', '', 100, 0, {
         d: rec.id,
       })
