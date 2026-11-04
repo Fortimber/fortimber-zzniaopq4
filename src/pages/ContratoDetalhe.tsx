@@ -211,9 +211,19 @@ export const ContratoDetalhePage: React.FC = () => {
         // Aceito os dois na ordem certa porque a série de telas anteriores usa
         // `quantidade_vigente` no detalhe: se alguém recarregar aquele campo, o
         // painel não quebra.
-        const bruto = cAtual as unknown as {
+        // `obterContrato` monta o ContratoDetalhe a partir de `contratos_itens`,
+        // e um contrato cadastrado pelo formulário novo NÃO tem item — o volume
+        // dele está em `contratos.m3_contrato`. Por isso leio o registro cru
+        // direto, e não o objeto já montado.
+        const cru = (await pb.collection('contratos').getOne(id)) as unknown as {
           m3_contrato?: number | string | null
           quantidade_vigente?: number | string | null
+        }
+        const bruto = {
+          m3_contrato: cru?.m3_contrato,
+          quantidade_vigente:
+            (cAtual as unknown as { quantidade_vigente?: number | null })?.quantidade_vigente ??
+            cru?.quantidade_vigente,
         }
         const escolhido = bruto.m3_contrato ?? bruto.quantidade_vigente ?? null
         const m3c = escolhido == null || escolhido === '' ? null : Number(escolhido)
