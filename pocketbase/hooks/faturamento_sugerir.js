@@ -305,14 +305,27 @@ routerAdd(
     }
 
     for (const p of pedidos) {
+      // O VOLUME DA SUGESTÃO É O DO PEDIDO, não o faturado.
+      //
+      // BUG REAL (achado pelo e2e): a primeira versão lia `volume_faturado`,
+      // que é 0 num pedido recém-criado — e a sugestão então ignorava o volume
+      // por completo. Resultado: um pedido de 900 m³ contra um contrato de 280
+      // m³ era sugerido com 65% de confiança, porque o único sinal que faltava
+      // era justamente o que diria NÃO.
+      //
+      // Ordem: volume do pedido; se não houver, o faturado (que em pedido já
+      // processado é o que as notas somaram); e o texto livre de quantidade
+      // como último recurso.
+      const volPedido = num(p.get('volume_pedido'))
+      const volFaturado = num(p.get('volume_faturado'))
+      const volume = volPedido != null && volPedido > 0 ? volPedido : volFaturado
       const pedido = {
         id: p.id,
         codigoPedido: p.getString('numero_pedido') || String(p.get('codigo_pedido') || ''),
         cliente: p.getString('cliente_nome'),
-        descricaoProduto:
-          p.getString('produto_descricao') || p.getString('descricao_produto') || '',
-        volume: num(p.get('volume_faturado')),
-        data: p.getString('data_faturamento') || '',
+        descricaoProduto: p.getString('descricao_produto') || '',
+        volume: volume,
+        data: p.getString('data_pedido') || p.getString('data_faturamento') || '',
       }
 
       let resultado
