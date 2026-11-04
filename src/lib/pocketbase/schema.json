@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-04T17:35:39.628Z",
+  "generatedAt": "2026-11-04T17:37:21.457Z",
   "collections": [
     {
       "name": "users",
@@ -1392,6 +1392,18 @@
           "type": "number",
           "required": false,
           "system": false
+        },
+        {
+          "name": "volume",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "itens_count",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -1399,7 +1411,8 @@
         "CREATE UNIQUE INDEX idx_nf_id_omie ON notas_fiscais (n_id_nf) WHERE n_id_nf > 0",
         "CREATE INDEX idx_nf_pedido ON notas_fiscais (pedido_id)",
         "CREATE INDEX idx_nf_contrato_codigo ON notas_fiscais (contrato_codigo)",
-        "CREATE INDEX idx_nf_numero ON notas_fiscais (numero_nf)"
+        "CREATE INDEX idx_nf_numero ON notas_fiscais (numero_nf)",
+        "CREATE INDEX idx_nf_status ON notas_fiscais (status)"
       ]
     },
     {
