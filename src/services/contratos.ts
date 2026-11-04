@@ -281,6 +281,160 @@ export async function carregarFilhos(contratoMaeId: string): Promise<{
   }
 }
 
+/** Uma linha de valor do contrato, em uma moeda. */
+export interface ValorContrato {
+  id?: string
+  moeda: 'USD' | 'EUR' | 'BRL' | 'GBP' | 'CNY' | 'JPY'
+  valor: number
+  preco_unitario?: number | null
+  principal?: boolean
+  taxa_para_brl?: number | null
+  observacao?: string
+}
+
+/** Carrega os valores por moeda de um contrato. */
+export async function carregarValores(contratoId: string): Promise<ValorContrato[]> {
+  const res = await pb.collection('contratos_valores').getFullList({
+    filter: pb.filter('contrato_id = {:c}', { c: contratoId }),
+    sort: 'moeda',
+  })
+  return (res as unknown as Record<string, unknown>[]).map((v) => ({
+    id: String(v.id),
+    moeda: String(v.moeda) as ValorContrato['moeda'],
+    valor: Number(v.valor) || 0,
+    preco_unitario: (v.preco_unitario as number | null) ?? null,
+    principal: Boolean(v.principal),
+    taxa_para_brl: (v.taxa_para_brl as number | null) ?? null,
+    observacao: String(v.observacao ?? ''),
+  }))
+}
+
+/**
+ * Salva os valores do contrato.
+ *
+ * Estratégia: apaga as linhas que sumiram e faz upsert das que existem. Isso
+ * mantém a unicidade `(contrato, moeda)` sem precisar que a tela saiba quais
+ * linhas são novas.
+ */
+export async function salvarValores(contratoId: string, valores: ValorContrato[]): Promise<void> {
+  const atuais = await pb.collection('contratos_valores').getFullList({
+    filter: pb.filter('contrato_id = {:c}', { c: contratoId }),
+  })
+  const existentes = atuais as unknown as Record<string, unknown>[]
+  const moedasNaTela = new Set(valores.map((v) => v.moeda))
+
+  // remove as que saíram
+  for (const e of existentes) {
+    if (!moedasNaTela.has(String(e.moeda) as ValorContrato['moeda'])) {
+      try {
+        await pb.collection('contratos_valores').delete(String(e.id))
+      } catch {
+        /* já removida */
+      }
+    }
+  }
+
+  // upsert das que ficaram
+  for (const v of valores) {
+    const achado = existentes.find((e) => String(e.moeda) === v.moeda)
+    const dados = {
+      contrato_id: contratoId,
+      moeda: v.moeda,
+      valor: v.valor,
+      preco_unitario: v.preco_unitario ?? null,
+      principal: !!v.principal,
+      taxa_para_brl: v.taxa_para_brl ?? null,
+      observacao: v.observacao ?? '',
+    }
+    if (achado) {
+      await pb.collection('contratos_valores').update(String(achado.id), dados)
+    } else {
+      await pb.collection('contratos_valores').create(dados)
+    }
+  }
+}
+
+/** Gera o próximo código de contrato mãe, na sequência do ano. */
+export async function sugerirCodigoContrato(prefixo = 'IK'): Promise<string> {
+  const ano = String(new Date().getFullYear()).slice(2)
+  const res = await pb.collection('contratos').getFullList({
+    filter: pb.filter('codigo ~ {:p}', { p: `${prefixo}${ano}-` }),
+  })
+  let maior = 0
+  for (const c of res as unknown as Record<string, unknown>[]) {
+    const m = /-(\d+)$/.exec(String(c.codigo ?? ''))
+    if (m) maior = Math.max(maior, Number(m[1]))
+  }
+  return `${prefixo}${ano}-${maior + 1}`
+}
+
+/** Cria um contrato MÃE a partir do formulário de cadastro. */
+export async function criarContrato(entrada: {
+  codigo: string
+  cliente: string
+  importador: string
+  representante: string
+  local: string
+  especie: string
+  produto: string
+  mercado: string
+  m3_contrato: number
+  qtde_containers: number | null
+  certificacao: string
+  cites: string
+  data_inicio: string
+  prazo_fim: string
+  observacao: string
+  valores: ValorContrato[]
+}): Promise<string> {
+  const valoresValidos = entrada.valores.filter((v) => Number.isFinite(v.valor) && v.valor > 0)
+  if (valoresValidos.length === 0) {
+    throw new Error('Informe ao menos um valor em moeda.')
+  }
+  const principais = valoresValidos.filter((v) => v.principal)
+  if (principais.length !== 1) {
+    throw new Error('Marque exatamente uma moeda como principal.')
+  }
+  const repetidas = new Set<string>()
+  for (const v of valoresValidos) {
+    if (repetidas.has(v.moeda)) throw new Error(`A moeda ${v.moeda} aparece mais de uma vez.`)
+    repetidas.add(v.moeda)
+  }
+
+  const principal = principais[0]
+  const criado = await pb.collection('contratos').create({
+    codigo: entrada.codigo.trim(),
+    tipo_contrato: 'mae',
+    sistema_origem: 'adapta',
+    id_externo: entrada.codigo.trim(),
+    revisao: 1,
+    cliente: entrada.cliente,
+    importador: entrada.importador,
+    representante: entrada.representante,
+    local: entrada.local,
+    especie: entrada.especie,
+    produto: entrada.produto,
+    mercado: entrada.mercado,
+    m3_contrato: entrada.m3_contrato,
+    qtde_containers: entrada.qtde_containers,
+    certificacao: entrada.certificacao,
+    cites: entrada.cites,
+    data_inicio: entrada.data_inicio || null,
+    prazo_fim: entrada.prazo_fim || null,
+    observacao: entrada.observacao,
+    // a moeda principal fica no campo legado para relatórios antigos
+    moeda: principal.moeda,
+    preco_unitario: principal.preco_unitario ?? 0,
+    estado_registro: 'vigente',
+    status_codigo: 1,
+    setor_atual: 'PRODUÇÃO',
+    processo_etapa: 'cadastrado',
+  })
+
+  await salvarValores(String(criado.id), valoresValidos)
+  return String(criado.id)
+}
+
 /** Cria um contrato filho com o código GERADO pelo sistema (governança). */
 export async function criarFilho(entrada: {
   maeId: string

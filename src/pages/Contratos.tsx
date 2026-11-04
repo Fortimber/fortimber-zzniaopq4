@@ -28,7 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Loader2, Search } from 'lucide-react'
+import { Loader2, Plus, Search } from 'lucide-react'
 
 // F1-T05 — lista de contratos (SPEC-F1-03 §3): resumo, busca, filtros, qualidade visível.
 
@@ -172,6 +172,14 @@ export const Contratos: React.FC = () => {
         <p className="text-sm text-[#617169] mt-1">
           Consulta de contratos ativos, saldos e qualidade do dado (SPEC-F1-03).
         </p>
+      </div>
+
+      <div className="flex justify-end">
+        <Link to="/contratos/novo">
+          <Button>
+            <Plus className="h-4 w-4 mr-1" /> Novo contrato
+          </Button>
+        </Link>
       </div>
 
       {/* Resumo — só soma unidades compatíveis */}

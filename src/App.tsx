@@ -7,6 +7,7 @@ import Index from './pages/Index'
 import Cargas from './pages/Cargas'
 import Contratos from './pages/Contratos'
 import ContratoDetalhePage from './pages/ContratoDetalhe'
+import ContratoNovo from './pages/ContratoNovo'
 import Uat from './pages/Uat'
 import Omie from './pages/Omie'
 import Layout from './components/Layout'
@@ -24,6 +25,7 @@ const App = () => (
           <Route path="/" element={<Index />} />
           <Route path="/cargas" element={<Cargas />} />
           <Route path="/contratos" element={<Contratos />} />
+          <Route path="/contratos/novo" element={<ContratoNovo />} />
           <Route path="/contratos/:id" element={<ContratoDetalhePage />} />
           <Route path="/uat" element={<Uat />} />
           <Route path="/omie" element={<Omie />} />
