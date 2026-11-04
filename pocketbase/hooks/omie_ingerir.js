@@ -288,334 +288,343 @@ routerAdd(
         if (novo) relatorio.despesas.criadas++
         else relatorio.despesas.atualizadas++
       } catch (err) {
-        relatorio.problemas.push('despesa ' + (omieId || integracao) + ': ' + String(err).slice(0, 120))
-        continue
-      }
-    // =====================================================================
-    // 3. DESPESAS + ANÁLISE DE VÍNCULO (regra A)
-    // =====================================================================
-    const colecaoDespesas = $app.findCollectionByNameOrId('despesas')
-    const colecaoVinculos = $app.findCollectionByNameOrId('despesa_notas')
-
-    const notaPorNumero = {}
-    const todasNotas = $app.findRecordsByFilter('notas_fiscais', '', '', 2000, 0)
-    for (let i = 0; i < todasNotas.length; i++) {
-      const n = todasNotas[i]
-      const nnn = parseInt(String(n.get('numero_nf') || '').replace(/[^0-9]/g, ''), 10)
-      if (!nnn) continue
-      if (!notaPorNumero[nnn]) notaPorNumero[nnn] = []
-      notaPorNumero[nnn].push(n)
-    }
-
-    const clientePorPedido = {}
-    const todosPedidos = $app.findRecordsByFilter('pedidos', '', '', 2000, 0)
-    for (let i = 0; i < todosPedidos.length; i++) {
-      const p = todosPedidos[i]
-      clientePorPedido[p.id] = tex(p.get('cliente_nome'), 200)
-    }
-
-    const projetoDespesaPorCodigo = {}
-    const projsDespesa = $app.findRecordsByFilter('projetos_omie', 'escopo = "despesa"', '', 500, 0)
-    for (let i = 0; i < projsDespesa.length; i++) {
-      const p = projsDespesa[i]
-      projetoDespesaPorCodigo[Number(p.get('codigo'))] = tex(p.get('nome'), 120)
-    }
-
-    const normNome = (s) =>
-      String(s || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^A-Za-z0-9]/g, '')
-        .toUpperCase()
-
-    const numsDoCampo = (v) => {
-      const out = []
-      const re = /[0-9]{3,9}/g
-      const s = String(v || '')
-      let m
-      while ((m = re.exec(s)) !== null) {
-        const n = parseInt(m[0], 10)
-        if (n > 0 && out.indexOf(n) < 0) out.push(n)
-      }
-      return out
-    }
-
-    const numsDoTexto = (obs) => {
-      const t = String(obs || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toUpperCase()
-      const out = []
-      const pref = /(?:NFS|NFE|NF)\s*[:.]?\s*([0-9]{3,9})\b/g
-      let m
-      while ((m = pref.exec(t)) !== null) {
-        const n = parseInt(m[1], 10)
-        if (n > 0 && out.indexOf(n) < 0) out.push(n)
-        const jan = t.slice(m.index + m[0].length, m.index + m[0].length + 30)
-        const solto = /(?<![\d/])([0-9]{3,9})(?![\d/])/g
-        let m2
-        while ((m2 = solto.exec(jan)) !== null) {
-          const n2 = parseInt(m2[1], 10)
-          if (n2 >= 100 && out.indexOf(n2) < 0) out.push(n2)
-          if (out.length >= 10) break
-        }
-        if (out.length >= 10) break
-      }
-      return out
-    }
-
-    for (let i = 0; i < despesasBrutas.length; i++) {
-      const bruto = despesasBrutas[i] || {}
-      const omieId = num(bruto.codigo_lancamento_omie)
-      const integracao = tex(bruto.codigo_lancamento_integracao, 60)
-      if (!omieId && !integracao) {
-        relatorio.problemas.push('despesa sem código Omie nem integração (posição ' + i + ')')
-        continue
-      }
-
-      let existente = null
-      try {
-        if (omieId) {
-          existente = $app.findFirstRecordByFilter('despesas', 'codigo_lancamento_omie = {:c}', {
-            c: omieId,
-          })
-        } else {
-          existente = $app.findFirstRecordByFilter(
-            'despesas',
-            'codigo_lancamento_integracao = {:c}',
-            {
-              c: integracao,
-            },
-          )
-        }
-      } catch (_) {
-        existente = null
-      }
-
-      const rec = existente || new Record(colecaoDespesas)
-      const novo = !existente
-
-      if (omieId !== null) rec.set('codigo_lancamento_omie', omieId)
-      rec.set('codigo_lancamento_integracao', integracao)
-      const v = num(bruto.valor_documento)
-      if (v !== null) rec.set('valor', v)
-      const venc = dataISO(bruto.data_vencimento)
-      if (venc) rec.set('vencimento', venc + ' 00:00:00.000Z')
-      const pag = dataISO(bruto.data_pagamento)
-      if (pag) rec.set('data_pagamento', pag + ' 00:00:00.000Z')
-      rec.set('status', statusDespesa(bruto.status_titulo))
-      const forn = num(bruto.codigo_cliente_fornecedor)
-      if (forn !== null) rec.set('fornecedor_omie', forn)
-      rec.set('categoria_omie', tex(bruto.codigo_categoria, 120))
-      rec.set('observacao_original', tex(bruto.observacao))
-      rec.set('numero_documento_fiscal', tex(bruto.numero_documento_fiscal, 20))
-      rec.set('numero_documento', tex(bruto.numero_documento, 20))
-
-      const codProj = num(bruto.codigo_projeto)
-      if (codProj !== null) {
-        const tipo = projetoDespesaPorCodigo[codProj]
-        if (tipo) rec.set('tipo_projeto_despesa', tipo)
-        else {
-          relatorio.problemas.push(
-            'despesa ' +
-              (omieId || integracao) +
-              ': projeto ' +
-              codProj +
-              ' não é tipo de despesa conhecido',
-          )
-        }
-      }
-
-      try {
-        $app.save(rec)
-        if (novo) relatorio.despesas.criadas++
-        else relatorio.despesas.atualizados++
-      } catch (err) {
         relatorio.problemas.push(
           'despesa ' + (omieId || integracao) + ': ' + String(err).slice(0, 120),
         )
         continue
       }
+      // =====================================================================
+      // 3. DESPESAS + ANÁLISE DE VÍNCULO (regra A)
+      // =====================================================================
+      const colecaoDespesas = $app.findCollectionByNameOrId('despesas')
+      const colecaoVinculos = $app.findCollectionByNameOrId('despesa_notas')
 
-      // ---------- análise do vínculo ----------
-      const obs = tex(bruto.observacao)
-      const campo = tex(bruto.numero_documento_fiscal, 20)
-      const doCampo = numsDoCampo(campo)
-      const usaCampo = doCampo.length > 0
-      const numeros = usaCampo ? doCampo : numsDoTexto(obs)
-      const criterio = usaCampo ? 'documento_fiscal' : 'texto'
-      if (usaCampo) relatorio.despesas.com_campo_fiscal++
+      const notaPorNumero = {}
+      const todasNotas = $app.findRecordsByFilter('notas_fiscais', '', '', 2000, 0)
+      for (let i = 0; i < todasNotas.length; i++) {
+        const n = todasNotas[i]
+        const nnn = parseInt(String(n.get('numero_nf') || '').replace(/[^0-9]/g, ''), 10)
+        if (!nnn) continue
+        if (!notaPorNumero[nnn]) notaPorNumero[nnn] = []
+        notaPorNumero[nnn].push(n)
+      }
 
-      // preserva o que humano assinou.
-      //
-      // DETALHE QUE CUSTOU UM TESTE VERMELHO: `preservados` é contado AQUI, no
-      // momento em que o vínculo é reconhecido como confirmado — antes de
-      // qualquer `continue` posterior. Contar depois do "já existe, pula"
-      // esconderia justamente o caso mais comum (reenvio sem mudança), e o
-      // relatório diria zero preservados quando na verdade preservou.
-      const antigos = $app.findRecordsByFilter('despesa_notas', 'despesa_id = {:d}', '', 100, 0, {
-        d: rec.id,
-      })
-      const confirmados = {}
-      for (let j = 0; j < antigos.length; j++) {
-        const a = antigos[j]
-        const nfId = a.getString('nota_fiscal_id')
-        if (a.getString('estado') === 'confirmado' && a.getString('confirmado_por') && nfId) {
-          confirmados[nfId] = true
-          relatorio.vinculos.preservados++
-        } else {
-          $app.delete(a)
+      const clientePorPedido = {}
+      const todosPedidos = $app.findRecordsByFilter('pedidos', '', '', 2000, 0)
+      for (let i = 0; i < todosPedidos.length; i++) {
+        const p = todosPedidos[i]
+        clientePorPedido[p.id] = tex(p.get('cliente_nome'), 200)
+      }
+
+      const projetoDespesaPorCodigo = {}
+      const projsDespesa = $app.findRecordsByFilter(
+        'projetos_omie',
+        'escopo = "despesa"',
+        '',
+        500,
+        0,
+      )
+      for (let i = 0; i < projsDespesa.length; i++) {
+        const p = projsDespesa[i]
+        projetoDespesaPorCodigo[Number(p.get('codigo'))] = tex(p.get('nome'), 120)
+      }
+
+      const normNome = (s) =>
+        String(s || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^A-Za-z0-9]/g, '')
+          .toUpperCase()
+
+      const numsDoCampo = (v) => {
+        const out = []
+        const re = /[0-9]{3,9}/g
+        const s = String(v || '')
+        let m
+        while ((m = re.exec(s)) !== null) {
+          const n = parseInt(m[0], 10)
+          if (n > 0 && out.indexOf(n) < 0) out.push(n)
         }
+        return out
       }
 
-      if (numeros.length === 0) {
-        const t = String(obs).toUpperCase()
-        const soFat = /\bFAT\b/.test(t) && !/\bNF/.test(t)
-        const cortado = /\bN(?:FS|FE|F)?\s*\.{2,}\s*$/.test(t.trim())
-        const vr = new Record(colecaoVinculos)
-        vr.set('despesa_id', rec.id)
-        vr.set('estado', soFat || cortado ? 'indeterminado' : 'sem_vinculo')
-        vr.set('criterio', 'texto')
-        vr.set('trecho', String(obs).slice(0, 300))
-        vr.set(
-          'motivo',
-          cortado
-            ? 'texto interrompido onde estava o número da NF'
-            : soFat
-              ? 'cita apenas FATURA (não é nota fiscal)'
-              : 'observação sem número de nota fiscal',
-        )
-        $app.save(vr)
-        continue
+      const numsDoTexto = (obs) => {
+        const t = String(obs || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toUpperCase()
+        const out = []
+        const pref = /(?:NFS|NFE|NF)\s*[:.]?\s*([0-9]{3,9})\b/g
+        let m
+        while ((m = pref.exec(t)) !== null) {
+          const n = parseInt(m[1], 10)
+          if (n > 0 && out.indexOf(n) < 0) out.push(n)
+          const jan = t.slice(m.index + m[0].length, m.index + m[0].length + 30)
+          const solto = /(?<![\d/])([0-9]{3,9})(?![\d/])/g
+          let m2
+          while ((m2 = solto.exec(jan)) !== null) {
+            const n2 = parseInt(m2[1], 10)
+            if (n2 >= 100 && out.indexOf(n2) < 0) out.push(n2)
+            if (out.length >= 10) break
+          }
+          if (out.length >= 10) break
+        }
+        return out
       }
 
-      for (let k = 0; k < numeros.length; k++) {
-        const numero = numeros[k]
-        const achadas = notaPorNumero[numero] || []
+      for (let i = 0; i < despesasBrutas.length; i++) {
+        const bruto = despesasBrutas[i] || {}
+        const omieId = num(bruto.codigo_lancamento_omie)
+        const integracao = tex(bruto.codigo_lancamento_integracao, 60)
+        if (!omieId && !integracao) {
+          relatorio.problemas.push('despesa sem código Omie nem integração (posição ' + i + ')')
+          continue
+        }
 
-        if (achadas.length === 1 && confirmados[achadas[0].id]) continue // intocável
-
-        // reenvio idêntico não recria
-        let jaExiste = null
+        let existente = null
         try {
-          jaExiste = $app.findFirstRecordByFilter(
-            'despesa_notas',
-            'despesa_id = {:d} && numero_nf_citado = {:n} && estado != "confirmado"',
-            { d: rec.id, n: numero },
-          )
+          if (omieId) {
+            existente = $app.findFirstRecordByFilter('despesas', 'codigo_lancamento_omie = {:c}', {
+              c: omieId,
+            })
+          } else {
+            existente = $app.findFirstRecordByFilter(
+              'despesas',
+              'codigo_lancamento_integracao = {:c}',
+              {
+                c: integracao,
+              },
+            )
+          }
         } catch (_) {
-          jaExiste = null
+          existente = null
         }
-        if (jaExiste) continue
 
-        // já confirmado por humano: nem tenta recriar (o `continue` acima não
-        // pega este caso porque a consulta exclui confirmados de propósito)
-        if (achadas.length === 1 && confirmados[achadas[0].id]) continue
+        const rec = existente || new Record(colecaoDespesas)
+        const novo = !existente
 
-        const vr = new Record(colecaoVinculos)
-        vr.set('despesa_id', rec.id)
-        vr.set('numero_nf_citado', numero)
-        vr.set('criterio', criterio)
-        vr.set(
-          'trecho',
-          (usaCampo ? 'campo Nº da Nota Fiscal: ' : 'texto da observação: ') + 'NF ' + numero,
-        )
+        if (omieId !== null) rec.set('codigo_lancamento_omie', omieId)
+        rec.set('codigo_lancamento_integracao', integracao)
+        const v = num(bruto.valor_documento)
+        if (v !== null) rec.set('valor', v)
+        const venc = dataISO(bruto.data_vencimento)
+        if (venc) rec.set('vencimento', venc + ' 00:00:00.000Z')
+        const pag = dataISO(bruto.data_pagamento)
+        if (pag) rec.set('data_pagamento', pag + ' 00:00:00.000Z')
+        rec.set('status', statusDespesa(bruto.status_titulo))
+        const forn = num(bruto.codigo_cliente_fornecedor)
+        if (forn !== null) rec.set('fornecedor_omie', forn)
+        rec.set('categoria_omie', tex(bruto.codigo_categoria, 120))
+        rec.set('observacao_original', tex(bruto.observacao))
+        rec.set('numero_documento_fiscal', tex(bruto.numero_documento_fiscal, 20))
+        rec.set('numero_documento', tex(bruto.numero_documento, 20))
 
-        if (achadas.length === 0) {
-          vr.set('estado', 'divergente')
-          vr.set('motivo', 'NF ' + numero + ' citada não existe entre as notas conhecidas')
-          relatorio.vinculos.divergentes++
-        } else if (achadas.length > 1) {
-          vr.set('nota_fiscal_id', achadas[0].id)
-          vr.set('estado', 'divergente')
+        const codProj = num(bruto.codigo_projeto)
+        if (codProj !== null) {
+          const tipo = projetoDespesaPorCodigo[codProj]
+          if (tipo) rec.set('tipo_projeto_despesa', tipo)
+          else {
+            relatorio.problemas.push(
+              'despesa ' +
+                (omieId || integracao) +
+                ': projeto ' +
+                codProj +
+                ' não é tipo de despesa conhecido',
+            )
+          }
+        }
+
+        try {
+          $app.save(rec)
+          if (novo) relatorio.despesas.criadas++
+          else relatorio.despesas.atualizados++
+        } catch (err) {
+          relatorio.problemas.push(
+            'despesa ' + (omieId || integracao) + ': ' + String(err).slice(0, 120),
+          )
+          continue
+        }
+
+        // ---------- análise do vínculo ----------
+        const obs = tex(bruto.observacao)
+        const campo = tex(bruto.numero_documento_fiscal, 20)
+        const doCampo = numsDoCampo(campo)
+        const usaCampo = doCampo.length > 0
+        const numeros = usaCampo ? doCampo : numsDoTexto(obs)
+        const criterio = usaCampo ? 'documento_fiscal' : 'texto'
+        if (usaCampo) relatorio.despesas.com_campo_fiscal++
+
+        // preserva o que humano assinou.
+        //
+        // DETALHE QUE CUSTOU UM TESTE VERMELHO: `preservados` é contado AQUI, no
+        // momento em que o vínculo é reconhecido como confirmado — antes de
+        // qualquer `continue` posterior. Contar depois do "já existe, pula"
+        // esconderia justamente o caso mais comum (reenvio sem mudança), e o
+        // relatório diria zero preservados quando na verdade preservou.
+        const antigos = $app.findRecordsByFilter('despesa_notas', 'despesa_id = {:d}', '', 100, 0, {
+          d: rec.id,
+        })
+        const confirmados = {}
+        for (let j = 0; j < antigos.length; j++) {
+          const a = antigos[j]
+          const nfId = a.getString('nota_fiscal_id')
+          if (a.getString('estado') === 'confirmado' && a.getString('confirmado_por') && nfId) {
+            confirmados[nfId] = true
+            relatorio.vinculos.preservados++
+          } else {
+            $app.delete(a)
+          }
+        }
+
+        if (numeros.length === 0) {
+          const t = String(obs).toUpperCase()
+          const soFat = /\bFAT\b/.test(t) && !/\bNF/.test(t)
+          const cortado = /\bN(?:FS|FE|F)?\s*\.{2,}\s*$/.test(t.trim())
+          const vr = new Record(colecaoVinculos)
+          vr.set('despesa_id', rec.id)
+          vr.set('estado', soFat || cortado ? 'indeterminado' : 'sem_vinculo')
+          vr.set('criterio', 'texto')
+          vr.set('trecho', String(obs).slice(0, 300))
           vr.set(
             'motivo',
-            'NF ' + numero + ' existe em ' + achadas.length + ' notas diferentes — escolher qual',
+            cortado
+              ? 'texto interrompido onde estava o número da NF'
+              : soFat
+                ? 'cita apenas FATURA (não é nota fiscal)'
+                : 'observação sem número de nota fiscal',
           )
-          relatorio.vinculos.divergentes++
-        } else {
-          const nota = achadas[0]
-          vr.set('nota_fiscal_id', nota.id)
-          vr.set('estado', 'sugerido')
-          relatorio.vinculos.sugeridos++
+          $app.save(vr)
+          continue
+        }
 
-          // AVISO do importador: compara com o cliente do PEDIDO da nota
-          const cliente = normNome(clientePorPedido[nota.getString('pedido_id')] || '')
-          if (cliente && cliente.length >= 4) {
-            const achado = normNome(obs)
-            if (achado && achado.indexOf(cliente.slice(0, 6)) < 0) {
-              const palavras =
-                String(obs)
-                  .normalize('NFD')
-                  .replace(/[\u0300-\u036f]/g, '')
-                  .toUpperCase()
-                  .match(/[A-Z][A-Z&.\-]{2,}/g) || []
-              const ruido = [
-                'NF',
-                'NFS',
-                'NFE',
-                'FAT',
-                'FRETE',
-                'SEMANAL',
-                'EMBARQUES',
-                'EXPORTACAO',
-                'MATRIZ',
-                'USD',
-                'SERVICOS',
-                'DESPACHANTE',
-              ]
-              let nome = ''
-              for (let w = 0; w < palavras.length && nome.split(' ').length <= 2; w++) {
-                if (ruido.indexOf(palavras[w]) < 0) nome = (nome + ' ' + palavras[w]).trim()
-              }
-              if (nome) {
-                vr.set(
-                  'motivo',
-                  'o nome no texto ("' +
-                    nome +
-                    '") difere do cliente da NF ' +
-                    numero +
-                    ' — confira antes de confirmar',
-                )
+        for (let k = 0; k < numeros.length; k++) {
+          const numero = numeros[k]
+          const achadas = notaPorNumero[numero] || []
+
+          if (achadas.length === 1 && confirmados[achadas[0].id]) continue // intocável
+
+          // reenvio idêntico não recria
+          let jaExiste = null
+          try {
+            jaExiste = $app.findFirstRecordByFilter(
+              'despesa_notas',
+              'despesa_id = {:d} && numero_nf_citado = {:n} && estado != "confirmado"',
+              { d: rec.id, n: numero },
+            )
+          } catch (_) {
+            jaExiste = null
+          }
+          if (jaExiste) continue
+
+          // já confirmado por humano: nem tenta recriar (o `continue` acima não
+          // pega este caso porque a consulta exclui confirmados de propósito)
+          if (achadas.length === 1 && confirmados[achadas[0].id]) continue
+
+          const vr = new Record(colecaoVinculos)
+          vr.set('despesa_id', rec.id)
+          vr.set('numero_nf_citado', numero)
+          vr.set('criterio', criterio)
+          vr.set(
+            'trecho',
+            (usaCampo ? 'campo Nº da Nota Fiscal: ' : 'texto da observação: ') + 'NF ' + numero,
+          )
+
+          if (achadas.length === 0) {
+            vr.set('estado', 'divergente')
+            vr.set('motivo', 'NF ' + numero + ' citada não existe entre as notas conhecidas')
+            relatorio.vinculos.divergentes++
+          } else if (achadas.length > 1) {
+            vr.set('nota_fiscal_id', achadas[0].id)
+            vr.set('estado', 'divergente')
+            vr.set(
+              'motivo',
+              'NF ' + numero + ' existe em ' + achadas.length + ' notas diferentes — escolher qual',
+            )
+            relatorio.vinculos.divergentes++
+          } else {
+            const nota = achadas[0]
+            vr.set('nota_fiscal_id', nota.id)
+            vr.set('estado', 'sugerido')
+            relatorio.vinculos.sugeridos++
+
+            // AVISO do importador: compara com o cliente do PEDIDO da nota
+            const cliente = normNome(clientePorPedido[nota.getString('pedido_id')] || '')
+            if (cliente && cliente.length >= 4) {
+              const achado = normNome(obs)
+              if (achado && achado.indexOf(cliente.slice(0, 6)) < 0) {
+                const palavras =
+                  String(obs)
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .toUpperCase()
+                    .match(/[A-Z][A-Z&.\-]{2,}/g) || []
+                const ruido = [
+                  'NF',
+                  'NFS',
+                  'NFE',
+                  'FAT',
+                  'FRETE',
+                  'SEMANAL',
+                  'EMBARQUES',
+                  'EXPORTACAO',
+                  'MATRIZ',
+                  'USD',
+                  'SERVICOS',
+                  'DESPACHANTE',
+                ]
+                let nome = ''
+                for (let w = 0; w < palavras.length && nome.split(' ').length <= 2; w++) {
+                  if (ruido.indexOf(palavras[w]) < 0) nome = (nome + ' ' + palavras[w]).trim()
+                }
+                if (nome) {
+                  vr.set(
+                    'motivo',
+                    'o nome no texto ("' +
+                      nome +
+                      '") difere do cliente da NF ' +
+                      numero +
+                      ' — confira antes de confirmar',
+                  )
+                }
               }
             }
           }
+          $app.save(vr)
         }
-        $app.save(vr)
       }
-    }
 
-    // =====================================================================
-    // 4. trilha da execução
-    // =====================================================================
-    try {
-      const colExec = $app.findCollectionByNameOrId('execucoes_omie')
-      const ex = new Record(colExec)
-      ex.set('metodo', 'ingerir')
-      ex.set('endpoint', '/backend/v1/omie/ingerir')
-      // enums do banco (conferidos no schema):
-      //   direcao   = leitura | escrita
-      //   resultado = ok | erro | bloqueado   ← NÃO existe 'parcial'
-      // Usar valor fora do enum derrubava o save e o histórico ficava vazio.
-      ex.set('direcao', 'escrita')
-      ex.set('resultado', relatorio.problemas.length > 0 ? 'erro' : 'ok')
-      ex.set('registros_lidos', pedidosBrutos.length + notasBrutas.length + despesasBrutas.length)
-      ex.set(
-        'registros_aceitos',
-        relatorio.pedidos.criados +
-          relatorio.pedidos.atualizados +
-          relatorio.notas.criadas +
-          relatorio.notas.atualizadas +
-          relatorio.despesas.criadas +
-          relatorio.despesas.atualizadas,
-      )
-      ex.set('registros_rejeitados', relatorio.pedidos.rejeitados)
-      ex.set('mensagem_erro', relatorio.problemas.slice(0, 5).join(' | '))
-      $app.save(ex)
-    } catch (err) {
-      relatorio.problemas.push(
-        'não foi possível registrar a execução: ' + String(err).slice(0, 120),
-      )
+      // =====================================================================
+      // 4. trilha da execução
+      // =====================================================================
+      try {
+        const colExec = $app.findCollectionByNameOrId('execucoes_omie')
+        const ex = new Record(colExec)
+        ex.set('metodo', 'ingerir')
+        ex.set('endpoint', '/backend/v1/omie/ingerir')
+        // enums do banco (conferidos no schema):
+        //   direcao   = leitura | escrita
+        //   resultado = ok | erro | bloqueado   ← NÃO existe 'parcial'
+        // Usar valor fora do enum derrubava o save e o histórico ficava vazio.
+        ex.set('direcao', 'escrita')
+        ex.set('resultado', relatorio.problemas.length > 0 ? 'erro' : 'ok')
+        ex.set('registros_lidos', pedidosBrutos.length + notasBrutas.length + despesasBrutas.length)
+        ex.set(
+          'registros_aceitos',
+          relatorio.pedidos.criados +
+            relatorio.pedidos.atualizados +
+            relatorio.notas.criadas +
+            relatorio.notas.atualizadas +
+            relatorio.despesas.criadas +
+            relatorio.despesas.atualizadas,
+        )
+        ex.set('registros_rejeitados', relatorio.pedidos.rejeitados)
+        ex.set('mensagem_erro', relatorio.problemas.slice(0, 5).join(' | '))
+        $app.save(ex)
+      } catch (err) {
+        relatorio.problemas.push(
+          'não foi possível registrar a execução: ' + String(err).slice(0, 120),
+        )
+      }
     }
 
     return e.json(200, relatorio)
