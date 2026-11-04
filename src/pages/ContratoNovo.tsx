@@ -105,25 +105,43 @@ export const ContratoNovo: React.FC = () => {
     setValores((ls) => ls.map((l, idx) => ({ ...l, principal: idx === i })))
   }
 
+  /**
+   * Adiciona uma linha de moeda livre.
+   *
+   * USA ATUALIZAÇÃO FUNCIONAL (`setValores(fn)`), não o valor capturado de
+   * `valores`. Com o valor capturado, dois cliques seguidos leem o MESMO estado
+   * (React agrupa as atualizações) e a segunda linha sai com a mesma moeda da
+   * primeira — foi o bug que apareceu com dois cliques rápidos: duas linhas EUR.
+   */
   const adicionarMoeda = () => {
-    const usadas = new Set(valores.map((v) => v.moeda))
-    const livre = MOEDAS.find((m) => !usadas.has(m))
-    if (!livre) {
-      setErro('Todas as moedas disponíveis já foram usadas.')
-      return
-    }
-    setValores((ls) => [...ls, linhaVazia(livre)])
+    setErro('')
+    setValores((atuais) => {
+      const usadas = new Set(atuais.map((v) => v.moeda))
+      const livre = MOEDAS.find((m) => !usadas.has(m))
+      if (!livre) {
+        setErro('Todas as moedas disponíveis já foram usadas.')
+        return atuais
+      }
+      return [...atuais, linhaVazia(livre)]
+    })
   }
 
   const removerMoeda = (i: number) => {
-    if (valores.length === 1) {
-      setErro('O contrato precisa de ao menos uma moeda.')
-      return
-    }
-    const eraPrincipal = valores[i].principal
-    const restantes = valores.filter((_, idx) => idx !== i)
-    if (eraPrincipal && restantes.length > 0) restantes[0].principal = true
-    setValores(restantes)
+    setErro('')
+    setValores((atuais) => {
+      if (atuais.length === 1) {
+        setErro('O contrato precisa de ao menos uma moeda.')
+        return atuais
+      }
+      const eraPrincipal = atuais[i]?.principal
+      const restantes = atuais.filter((_, idx) => idx !== i)
+      // se a removida era a principal, a primeira que sobra assume — o
+      // contrato nunca fica sem moeda principal
+      if (eraPrincipal && restantes.length > 0) {
+        return restantes.map((l, idx) => ({ ...l, principal: idx === 0 }))
+      }
+      return restantes
+    })
   }
 
   // totais por moeda — NUNCA somados entre si
