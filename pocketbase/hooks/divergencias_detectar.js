@@ -285,10 +285,32 @@ routerAdd(
     // ---------------------------------------------------------------
     // 6. Nota sem pedido — informativo, nunca exigível
     // ---------------------------------------------------------------
+    // `$app.countRecords` NÃO aceita filtro nesta versão — passa um argumento só.
+    // Com dois, lança e o catch zerava a contagem: 2.682 notas sem pedido viravam
+    // "0" e a divergência nunca era criada. Terceiro defeito do mesmo tipo hoje
+    // (catch que engole), e o mais silencioso: o resultado parecia "tudo certo".
     let semPedido = 0
     try {
-      semPedido = $app.countRecords('notas_fiscais', 'pedido_id = ""')
+      const semPedidoLista = $app.findRecordsByFilter('notas_fiscais', 'pedido_id = ""', '', 1, 0)
+      // paginação: a contagem real vem de percorrer, não de um limite
+      let total = 0
+      const POR_PAGINA = 500
+      while (true) {
+        const bloco = $app.findRecordsByFilter(
+          'notas_fiscais',
+          'pedido_id = ""',
+          '',
+          POR_PAGINA,
+          total,
+        )
+        if (bloco.length === 0) break
+        total += bloco.length
+        if (bloco.length < POR_PAGINA) break
+      }
+      semPedido = total
+      void semPedidoLista
     } catch (err) {
+      $app.logger().error('divergencias: falha ao contar notas sem pedido', 'erro', String(err))
       semPedido = 0
     }
     if (semPedido > 0) {
