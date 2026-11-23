@@ -160,25 +160,48 @@ export const Index: React.FC = () => {
             mapaUnidade.set(u, at)
           }
         }
-        // entregue: soma dos eventos de entrega por unidade do item
+        // ENTREGUE: usar o SALDO POR FONTE do item, NUNCA somar eventos brutos.
+        //
+        // BUG REAL (23/11/2026): a primeira versão somava todos os eventos de
+        // entrega. Com 50 m³ reportados pela planilha E pelo Omie, somava 100 —
+        // a mesma dupla contagem que o cálculo de saldo tinha acabado de
+        // corrigir. O indicador macro mostraria 112% do contratado enquanto o
+        // saldo de cada contrato estava certo: a contradição mais confusa
+        // possível, porque as duas telas falavam de coisa diferente.
+        //
+        // A regra é a do núcleo: fonte única desconta o total dela; fontes com o
+        // mesmo total contam UMA vez; fontes divergentes não entram (o saldo
+        // delas é indefinido por decisão humana, não por conta).
         try {
-          const evs = (await pb.collection('contratos_eventos').getFullList({
+          const itens = (await pb.collection('contratos_itens').getFullList({
             requestKey: null,
           })) as unknown as Record<string, unknown>[]
-          for (const ev of evs) {
-            const tipo = String(ev.evento_tipo ?? '')
-            if (tipo !== 'expedicao' && tipo !== 'entrega_confirmada' && tipo !== 'devolucao')
-              continue
-            const u = String(ev.unidade ?? '').trim() || 'm3'
-            const q = Number(ev.quantidade ?? 0)
-            if (q > 0) {
-              const at = mapaUnidade.get(u) ?? { contratado: 0, entregue: 0, n: 0 }
-              at.entregue += q
-              mapaUnidade.set(u, at)
+          for (const it of itens) {
+            let resumo: Record<string, number> = {}
+            try {
+              const bruto = it.fontes_resumo
+              if (typeof bruto === 'string' && bruto.trim()) resumo = JSON.parse(bruto)
+              else if (bruto && typeof bruto === 'object') resumo = bruto as Record<string, number>
+            } catch {
+              resumo = {}
             }
+            const fontes = Object.keys(resumo)
+            if (fontes.length === 0) continue
+
+            const valores = fontes.map((f) => Number(resumo[f]) || 0)
+            // fontes divergentes não entram no total da empresa: o contrato tem
+            // saldo indefinido até alguém decidir qual fonte vale
+            const iguais = valores.every((v) => v === valores[0])
+            if (!iguais) continue
+
+            const contrato = todos.find((c) => String(c.id) === String(it.contrato_id))
+            const u = String(it.unidade ?? contrato?.unidade ?? '').trim() || 'm3'
+            const at = mapaUnidade.get(u) ?? { contratado: 0, entregue: 0, n: 0 }
+            at.entregue += valores[0]
+            mapaUnidade.set(u, at)
           }
         } catch {
-          /* sem eventos: entregue fica 0, mas o contratado aparece */
+          /* sem itens: entregue fica 0, mas o contratado aparece */
         }
         const porUnidade = [...mapaUnidade.entries()]
           .map(([unidade, v]) => ({
