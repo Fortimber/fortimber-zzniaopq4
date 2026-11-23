@@ -56,6 +56,78 @@ interface Execucao {
   erro: string
 }
 
+// F2-T43 — saúde da fonte (SPEC-F2-13).
+//
+// A REGRA: "atrasada" depende da FREQUÊNCIA acordada, não de um número fixo.
+// A versão anterior usava 7 dias para tudo — o que é absurdo para uma fonte
+// diária e generoso para uma mensal. Aqui a janela vem do campo `frequencia`:
+//
+//   • "diária"/"diario"    → atrasa em 2 dias
+//   • "semanal"            → atrasa em 8 dias
+//   • "mensal"             → atrasa em 35 dias
+//   • "sob demanda"/"por carga" → não atrasa por tempo (só por falha)
+//
+// A distinção "nunca funcionou" × "funcionou e parou" importa: a primeira é
+// configuração, a segunda é incidente.
+type SaudeFonte =
+  | 'ok'
+  | 'atrasada'
+  | 'com_falha'
+  | 'nunca_sincronizou'
+  | 'sem_frequencia'
+  | 'lacuna'
+
+const janelaDeAtraso = (frequencia: string): number | null => {
+  const f = String(frequencia || '').toLowerCase()
+  if (f.indexOf('di') === 0) return 2
+  if (f.indexOf('semanal') === 0) return 8
+  if (f.indexOf('mensal') === 0) return 35
+  return null // sob demanda / por carga: não atrasa por tempo
+}
+
+const avaliarSaude = (
+  fonte: Fonte,
+  execsDaFonte: Execucao[],
+): { saude: SaudeFonte; detalhe: string } => {
+  if (fonte.situacao === 'lacuna') {
+    return { saude: 'lacuna', detalhe: 'não integrada — não entra nos números' }
+  }
+  const falha = execsDaFonte.find((e) => e.resultado === 'erro')
+  const ultima = execsDaFonte[0]
+  if (!ultima) {
+    return { saude: 'nunca_sincronizou', detalhe: 'nenhuma execução registrada' }
+  }
+  if (falha && ultima && falha.id === ultima.id) {
+    return {
+      saude: 'com_falha',
+      detalhe: 'última execução falhou: ' + (ultima.erro || 'sem detalhe'),
+    }
+  }
+  const janela = janelaDeAtraso(fonte.frequencia)
+  if (janela == null) {
+    return { saude: 'sem_frequencia', detalhe: 'frequência sob demanda — não atrasa por tempo' }
+  }
+  const quando = ultima.terminado_em || ultima.iniciado_em
+  const t = Date.parse(String(quando).replace(' ', 'T'))
+  if (!isFinite(t)) {
+    return { saude: 'nunca_sincronizou', detalhe: 'data da última execução ilegível' }
+  }
+  const dias = Math.floor((Date.now() - t) / 86400000)
+  if (dias > janela) {
+    return { saude: 'atrasada', detalhe: `há ${dias} dias (limite ${janela})` }
+  }
+  return { saude: 'ok', detalhe: `há ${dias} dia(s)` }
+}
+
+const ROTULO_SAUDE: Record<SaudeFonte, { texto: string; cor: string }> = {
+  ok: { texto: 'ok', cor: 'bg-green-100 text-green-800' },
+  atrasada: { texto: 'atrasada', cor: 'bg-amber-100 text-amber-800' },
+  com_falha: { texto: 'com falha', cor: 'bg-red-100 text-red-800' },
+  nunca_sincronizou: { texto: 'nunca sincronizou', cor: 'bg-gray-200 text-gray-700' },
+  sem_frequencia: { texto: 'sob demanda', cor: 'bg-blue-100 text-blue-800' },
+  lacuna: { texto: 'lacuna', cor: 'bg-gray-200 text-gray-700' },
+}
+
 const ROTULO_TIPO: Record<string, string> = {
   api: 'API',
   arquivo: 'Arquivo',
@@ -189,32 +261,52 @@ export const Fontes: React.FC = () => {
                     <TableHead>Situação</TableHead>
                     <TableHead>Dono</TableHead>
                     <TableHead>Frequência</TableHead>
-                    <TableHead>Último sucesso</TableHead>
+                    <TableHead>Saúde</TableHead>
+                    <TableHead>Última execução</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {fontes.map((f) => (
-                    <TableRow key={f.id} className={f.situacao === 'lacuna' ? 'bg-muted/20' : ''}>
-                      <TableCell>
-                        <p className="font-medium text-sm">{f.nome}</p>
-                        {f.observacao && (
-                          <p className="text-xs text-[#617169] mt-0.5">{f.observacao}</p>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-sm">{ROTULO_TIPO[f.tipo] || f.tipo}</TableCell>
-                      <TableCell>
-                        <Badge className={corSituacao(f.situacao)}>{f.situacao}</Badge>
-                      </TableCell>
-                      <TableCell className="text-sm">{f.dono || '—'}</TableCell>
-                      <TableCell className="text-sm">{f.frequencia || '—'}</TableCell>
-                      <TableCell className="text-sm">
-                        {f.ultimo_sucesso ? dataHora(f.ultimo_sucesso) : '—'}
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {fontes.map((f) => {
+                    const execsDaFonte = execucoes.filter((e) => String(e.fonte) === String(f.nome))
+                    const { saude, detalhe } = avaliarSaude(f, execsDaFonte)
+                    const rot = ROTULO_SAUDE[saude]
+                    return (
+                      <TableRow key={f.id} className={f.situacao === 'lacuna' ? 'bg-muted/20' : ''}>
+                        <TableCell>
+                          <p className="font-medium text-sm">{f.nome}</p>
+                          {f.observacao && (
+                            <p className="text-xs text-[#617169] mt-0.5">{f.observacao}</p>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-sm">{ROTULO_TIPO[f.tipo] || f.tipo}</TableCell>
+                        <TableCell>
+                          <Badge className={corSituacao(f.situacao)}>{f.situacao}</Badge>
+                        </TableCell>
+                        <TableCell className="text-sm">{f.dono || '—'}</TableCell>
+                        <TableCell className="text-sm">{f.frequencia || '—'}</TableCell>
+                        <TableCell>
+                          <Badge className={rot.cor}>{rot.texto}</Badge>
+                          <p className="text-[11px] text-[#617169] mt-0.5">{detalhe}</p>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {execsDaFonte[0]
+                            ? dataHora(execsDaFonte[0].terminado_em || execsDaFonte[0].iniciado_em)
+                            : '—'}
+                          {execsDaFonte[0]?.extraido_em && (
+                            <span className="block text-[11px] text-[#617169]">
+                              {/* F2-T44: extraído da fonte ≠ carregado no sistema.
+                                  Confundir os dois esconde o dado que envelheceu na
+                                  fila: extraído ontem, carregado hoje parece fresco. */}
+                              extraído {dataHora(execsDaFonte[0].extraido_em)}
+                            </span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
                   {fontes.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-sm text-[#617169]">
+                      <TableCell colSpan={7} className="text-sm text-[#617169]">
                         Nenhuma fonte cadastrada.
                       </TableCell>
                     </TableRow>
