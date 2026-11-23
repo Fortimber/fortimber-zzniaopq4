@@ -978,10 +978,87 @@ export const ContratoDetalhePage: React.FC = () => {
         </Card>
       )}
 
-      {/* F2 — financeiro: notas do Omie, despesas e margem.
+      {/* F2-T02 — Entregue por fonte (SPEC-F2-01).
+          Mostra o total de CADA fonte e se elas concordam. É o que explica por
+          que o saldo é o que é: sem isso, um saldo em divergência parece erro de
+          conta em vez de conflito entre fontes. */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Entregue por fonte</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {(() => {
+            const cru = c as unknown as Record<string, unknown>
+            let resumo: Record<string, number> = {}
+            try {
+              const bruto = cru.fontes_resumo
+              if (typeof bruto === 'string' && bruto.trim()) resumo = JSON.parse(bruto)
+              else if (bruto && typeof bruto === 'object') resumo = bruto as Record<string, number>
+            } catch {
+              resumo = {}
+            }
+            const fontes = Object.keys(resumo)
+            const divergente = cru.divergencia_fontes === true
+
+            if (fontes.length === 0) {
+              return (
+                <p className="text-sm text-[#617169]">
+                  Nenhuma entrega registrada por fonte neste contrato.
+                </p>
+              )
+            }
+
+            const valores = fontes.map((f) => resumo[f])
+            const iguais = valores.every((v) => v === valores[0])
+
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-3">
+                  {fontes.map((f) => (
+                    <div key={f} className="border rounded-lg px-3 py-2">
+                      <p className="text-xs text-[#617169]">{f}</p>
+                      <p className="text-lg font-semibold">
+                        {resumo[f].toLocaleString('pt-BR', { maximumFractionDigits: 3 })}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {divergente ? (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
+                    <p className="text-sm font-medium text-amber-900">
+                      As fontes discordam — saldo não calculado
+                    </p>
+                    <p className="text-xs text-amber-800 mt-1">
+                      Cada fonte reporta um total diferente. O sistema não escolhe qual está certa:
+                      isso é decisão de quem conhece a operação.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-green-300 bg-green-50 px-3 py-2">
+                    <p className="text-sm font-medium text-green-900">
+                      {fontes.length > 1 && iguais
+                        ? 'As fontes concordam — a entrega foi contada uma vez'
+                        : 'Entrega reportada por uma fonte'}
+                    </p>
+                    <p className="text-xs text-green-800 mt-1">
+                      {fontes.length > 1 && iguais
+                        ? `Mesmo valor em ${fontes.length} fontes: a mesma entrega não é descontada duas vezes.`
+                        : 'Sem outra fonte para comparar; o valor foi descontado do saldo.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+        </CardContent>
+      </Card>
+
+      {/* F2 — notas fiscais e valores do contrato.
           Fica DEPOIS da produção porque a ordem conta a história: primeiro o
           contrato e o que ele prometeu, depois o que a fábrica fez, e por último
-          o que virou dinheiro. */}
+          o que foi faturado.
+          Despesa e margem SAÍRAM por decisão de escopo de 23/11/2026, item 6. */}
       <PainelFinanceiro financeiro={financeiro} valores={valoresContrato} />
     </div>
   )

@@ -94,6 +94,14 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
     disabled: false,
     path: '/faturamento',
   },
+  {
+    id: 'fontes',
+    label: 'Fontes',
+    group: 'SISTEMA',
+    icon: 'Warehouse',
+    disabled: false,
+    path: '/fontes',
+  },
 
   // OPERACIONAL
   {
