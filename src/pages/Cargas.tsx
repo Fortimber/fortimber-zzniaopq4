@@ -1,9 +1,8 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
-import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import {
   Table,
@@ -66,9 +65,6 @@ interface CargaHist {
 }
 
 export const Cargas: React.FC = () => {
-  const [logado, setLogado] = useState(pb.authStore.isValid)
-  const [email, setEmail] = useState('uat@fortimber.local')
-  const [senha, setSenha] = useState('')
   const [csv, setCsv] = useState('')
   const [previa, setPrevia] = useState<Previa | null>(null)
   const [resultado, setResultado] = useState<RelatorioPublicacao | null>(null)
@@ -76,26 +72,17 @@ export const Cargas: React.FC = () => {
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
 
+  useEffect(() => {
+    void carregarHistorico()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const carregarHistorico = async () => {
     try {
       const res = await pb.collection('cargas').getFullList({ sort: '-created' })
       setHistorico(res as unknown as CargaHist[])
     } catch {
       /* sem permissão: ignora */
-    }
-  }
-
-  const login = async () => {
-    setErro('')
-    setOcupado(true)
-    try {
-      await pb.collection('users').authWithPassword(email, senha)
-      setLogado(true)
-      await carregarHistorico()
-    } catch (e) {
-      setErro('Login inválido: ' + (e as Error).message)
-    } finally {
-      setOcupado(false)
     }
   }
 
@@ -149,35 +136,9 @@ export const Cargas: React.FC = () => {
     }
   }
 
-  if (!logado) {
-    return (
-      <div className="space-y-6">
-        <h1 className="text-2xl sm:text-3xl font-bold text-[#1A2E28] tracking-tight">Cargas</h1>
-        <Card className="max-w-md">
-          <CardHeader>
-            <CardTitle>Acesso do operador</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email" />
-            <Input
-              type="password"
-              value={senha}
-              onChange={(e) => setSenha(e.target.value)}
-              placeholder="senha"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void login()
-              }}
-            />
-            <Button onClick={() => void login()} disabled={ocupado || !senha}>
-              Entrar
-            </Button>
-            {erro && <p className="text-sm text-red-600">{erro}</p>}
-          </CardContent>
-        </Card>
-      </div>
-    )
-  }
-
+  // F2-T10: o login interno desta tela foi removido. A autenticação acontece
+  // em /login e a guarda de rota cobre esta página como qualquer outra. Antes,
+  // ela trazia um formulário próprio com `uat@fortimber.local` já preenchido.
   const EXEMPLO = `tipo,codigo,sistema_origem,id_externo,mercado,cliente,estado_registro,revisao,produto,especie,quantidade_vigente,unidade,evento_tipo,quantidade,data_evento,fonte,registro_origem
 contrato,FX-201,erp,ext-201,nacional,Cliente Exemplo,vigente,1,Pinus serrado,Pinus elliottii,1000,m3,,,,,
 evento,FX-201,erp,ext-201,nacional,Cliente Exemplo,vigente,1,Pinus serrado,Pinus elliottii,,m3,expedicao,400,2026-09-10,erp,EXP-201`
