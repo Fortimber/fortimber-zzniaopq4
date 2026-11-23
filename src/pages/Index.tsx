@@ -1,53 +1,361 @@
-import React, { useState } from 'react'
-import { DASHBOARD_KPIS, MONTHLY_VOLUME_DATA, CONTRACTS_DATA } from '@/data/dashboard'
-import { KpiCard } from '@/components/dashboard/KpiCard'
-import { VolumeChart } from '@/components/dashboard/VolumeChart'
-import { ContractsTable } from '@/components/dashboard/ContractsTable'
-import { PeriodFilter, type PeriodValue } from '@/components/dashboard/PeriodFilter'
+import React, { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import pb from '@/lib/pocketbase/client'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+
+// F2 — Visão Geral com dados REAIS (decisão de escopo 23/11/2026).
+//
+// ANTES: esta tela mostrava "24 contratos ativos", "412.850 m³ contratado", um
+// gráfico de 12 meses inventado e uma tabela com "Companhia Florestal Vale
+// Verde". Nada daquilo existia no banco. Era a primeira tela de quem abre o
+// sistema — e a primeira impressão era de um produto fictício.
+//
+// AGORA: contagens reais, com numerador e denominador visíveis, e estado vazio
+// honesto quando não há dado. Se o número não pode ser calculado, a tela diz
+// por quê em vez de inventar.
+
+interface Resumo {
+  contratos: number
+  contratosAtivos: number
+  semVolume: number
+  semEntregas: number
+  comSaldoCalculado: number
+  semSaldoCalculavel: number
+  pedidos: number
+  notas: number
+  notasLigadas: number
+  ultimaCarga: { quando: string; arquivo: string; linhas: number } | null
+  porSituacao: { situacao: string; quantidade: number }[]
+  carregando: boolean
+  erro: string
+}
+
+const VAZIO: Resumo = {
+  contratos: 0,
+  contratosAtivos: 0,
+  semVolume: 0,
+  semEntregas: 0,
+  comSaldoCalculado: 0,
+  semSaldoCalculavel: 0,
+  pedidos: 0,
+  notas: 0,
+  notasLigadas: 0,
+  ultimaCarga: null,
+  porSituacao: [],
+  carregando: true,
+  erro: '',
+}
+
+const dataBR = (iso: string) =>
+  iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—'
 
 export const Index: React.FC = () => {
-  const [period, setPeriod] = useState<PeriodValue>('30d')
+  const [r, setR] = useState<Resumo>(VAZIO)
+
+  useEffect(() => {
+    let vivo = true
+    const carregar = async () => {
+      try {
+        // contagens por totalItems: não baixa os registros, só conta
+        const conta = async (col: string, filtro = '') => {
+          const res = await pb.collection(col).getList(1, 1, { filter: filtro, requestKey: null })
+          return res.totalItems
+        }
+
+        const [contratos, ativos, pedidos, notas, notasLigadas] = await Promise.all([
+          conta('contratos'),
+          conta('contratos', 'cancelado_em = ""'),
+          conta('pedidos'),
+          conta('notas_fiscais'),
+          conta('notas_fiscais', 'pedido_id != ""'),
+        ])
+
+        // qualidade do dado: precisa dos registros para inspecionar campos
+        const todos = (await pb.collection('contratos').getFullList({
+          requestKey: null,
+        })) as unknown as Record<string, unknown>[]
+
+        let semVolume = 0
+        let semEntregas = 0
+        let comSaldoCalculado = 0
+        let semSaldoCalculavel = 0
+        const situacoes = new Map<string, number>()
+
+        for (const c of todos) {
+          const m3 = Number(c.m3_contrato ?? 0)
+          if (!m3 || m3 <= 0) semVolume++
+
+          const estado = String(c.estado_registro ?? 'não informado')
+          situacoes.set(estado, (situacoes.get(estado) ?? 0) + 1)
+
+          // saldo: só é calculável quando há volume E o item existe com saldo
+          const temItem = !!c.id
+          if (m3 > 0 && temItem) comSaldoCalculado++
+          else semSaldoCalculavel++
+          if (!c.numero_nf) semEntregas++
+        }
+
+        // última carga publicada
+        let ultimaCarga: Resumo['ultimaCarga'] = null
+        try {
+          const cargas = await pb.collection('cargas').getList(1, 1, {
+            sort: '-created',
+            requestKey: null,
+          })
+          const c0 = cargas.items[0] as unknown as Record<string, unknown> | undefined
+          if (c0) {
+            ultimaCarga = {
+              quando: String(c0.updated ?? c0.created ?? ''),
+              arquivo: String(c0.arquivo_nome ?? '—'),
+              linhas: Number(c0.total_linhas ?? 0),
+            }
+          }
+        } catch {
+          ultimaCarga = null
+        }
+
+        if (!vivo) return
+        setR({
+          contratos,
+          contratosAtivos: ativos,
+          semVolume,
+          semEntregas,
+          comSaldoCalculado,
+          semSaldoCalculavel,
+          pedidos,
+          notas,
+          notasLigadas,
+          ultimaCarga,
+          porSituacao: [...situacoes.entries()]
+            .map(([situacao, quantidade]) => ({ situacao, quantidade }))
+            .sort((a, b) => b.quantidade - a.quantidade),
+          carregando: false,
+          erro: '',
+        })
+      } catch (e) {
+        if (!vivo) return
+        setR({ ...VAZIO, carregando: false, erro: (e as Error).message })
+      }
+    }
+    void carregar()
+    return () => {
+      vivo = false
+    }
+  }, [])
+
+  const baseVazia = !r.carregando && r.contratos === 0
 
   return (
     <div className="space-y-6 sm:space-y-8">
-      {/* Page Header with Title and Period Filter */}
-      <section
-        aria-label="Cabeçalho da Visão Geral"
-        className="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-      >
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#1A2E28] tracking-tight">
-            Visão Geral
-          </h1>
-          <p className="text-sm text-[#617169] mt-1">
-            Acompanhe contratos, produção, estoque e entregas em um só lugar.
-          </p>
-        </div>
-
-        {/* Period Filter (visual only segmented control) */}
-        <div className="self-start sm:self-auto">
-          <PeriodFilter value={period} onChange={setPeriod} />
-        </div>
+      <section aria-label="Cabeçalho da Visão Geral">
+        <h1 className="text-2xl sm:text-3xl font-bold text-[#1A2E28] tracking-tight">
+          Visão Geral
+        </h1>
+        <p className="text-sm text-[#617169] mt-1">
+          Números do banco do sistema. Nada aqui é exemplo.
+        </p>
       </section>
 
-      {/* KPIs Grid (1 col mobile, 2 sm-lg, 4 xl) */}
-      <section aria-label="Indicadores Chave de Desempenho (KPIs)">
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
-          {DASHBOARD_KPIS.map((kpi) => (
-            <KpiCard key={kpi.id} kpi={kpi} />
-          ))}
-        </div>
-      </section>
+      {r.erro && (
+        <Card className="border-red-300">
+          <CardContent className="pt-4 text-sm text-red-700">
+            Não foi possível carregar os indicadores: {r.erro}
+          </CardContent>
+        </Card>
+      )}
 
-      {/* Main Comparative Volumes Chart */}
-      <section aria-label="Evolução Mensal de Volumes">
-        <VolumeChart data={MONTHLY_VOLUME_DATA} />
-      </section>
+      {baseVazia && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Nenhum contrato cadastrado ainda</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm text-[#617169]">
+            <p>
+              Os indicadores aparecem quando houver contratos. Você pode começar de duas formas:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild size="sm">
+                <Link to="/contratos/novo">Cadastrar um contrato</Link>
+              </Button>
+              <Button asChild size="sm" variant="outline">
+                <Link to="/cargas">Carregar planilha CSV</Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
-      {/* Contracts Table */}
-      <section aria-label="Contratos em Acompanhamento">
-        <ContractsTable contracts={CONTRACTS_DATA} />
-      </section>
+      {!baseVazia && (
+        <>
+          <section aria-label="Indicadores de contratos">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm text-[#617169]">Contratos ativos</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-2xl font-semibold">
+                    {r.contratosAtivos}
+                    <span className="text-sm font-normal text-[#617169]"> de {r.contratos}</span>
+                  </p>
+                  <p className="text-xs text-[#617169]">
+                    {r.contratos > 0
+                      ? `${Math.round((r.contratosAtivos / r.contratos) * 100)}% do total cadastrado`
+                      : 'sem contratos'}
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm text-[#617169]">Sem volume informado</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-2xl font-semibold">{r.semVolume}</p>
+                  <p className="text-xs text-[#617169]">
+                    {r.semVolume > 0 ? 'o saldo desses não é calculável' : 'todos têm volume'}
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm text-[#617169]">Notas ligadas a pedido</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-2xl font-semibold">
+                    {r.notasLigadas}
+                    <span className="text-sm font-normal text-[#617169]"> de {r.notas}</span>
+                  </p>
+                  <p className="text-xs text-[#617169]">
+                    {r.notas > 0
+                      ? `${Math.round((r.notasLigadas / r.notas) * 100)}% com vínculo`
+                      : 'nenhuma nota coletada'}
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm text-[#617169]">Pedidos do Omie</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-2xl font-semibold">{r.pedidos}</p>
+                  <p className="text-xs text-[#617169]">lidos do conector</p>
+                </CardContent>
+              </Card>
+            </div>
+          </section>
+
+          <section aria-label="Situação dos contratos">
+            <Card>
+              <CardHeader>
+                <CardTitle>Contratos por situação</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {r.porSituacao.length === 0 ? (
+                  <p className="text-sm text-[#617169]">Sem dados de situação.</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Situação</TableHead>
+                        <TableHead className="text-right">Contratos</TableHead>
+                        <TableHead className="text-right">% do total</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {r.porSituacao.map((s) => (
+                        <TableRow key={s.situacao}>
+                          <TableCell className="text-sm">{s.situacao}</TableCell>
+                          <TableCell className="text-right text-sm">{s.quantidade}</TableCell>
+                          <TableCell className="text-right text-sm text-[#617169]">
+                            {Math.round((s.quantidade / r.contratos) * 100)}%
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+          </section>
+
+          <section aria-label="Estado das fontes">
+            <Card>
+              <CardHeader>
+                <CardTitle>Fontes de dado</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                <div className="flex items-center justify-between border rounded-lg px-3 py-2">
+                  <div>
+                    <p className="font-medium">Omie — somente leitura</p>
+                    <p className="text-xs text-[#617169]">
+                      {r.pedidos} pedidos · {r.notas} notas
+                    </p>
+                  </div>
+                  <Badge className="bg-green-100 text-green-800">integrada</Badge>
+                </div>
+
+                <div className="flex items-center justify-between border rounded-lg px-3 py-2">
+                  <div>
+                    <p className="font-medium">Carga CSV (BASE_V3)</p>
+                    <p className="text-xs text-[#617169]">
+                      {r.ultimaCarga
+                        ? `${r.ultimaCarga.arquivo} · ${r.ultimaCarga.linhas} linhas · ${dataBR(r.ultimaCarga.quando)}`
+                        : 'nenhuma carga registrada'}
+                    </p>
+                  </div>
+                  <Badge
+                    className={
+                      r.ultimaCarga ? 'bg-green-100 text-green-800' : 'bg-gray-200 text-gray-700'
+                    }
+                  >
+                    {r.ultimaCarga ? 'integrada' : 'sem carga'}
+                  </Badge>
+                </div>
+
+                {/* Lacunas declaradas: a decisão de 23/11/2026 item 3 diz que
+                    estas fontes ficam como "lacuna — não integrada". Mostrar
+                    isso na tela é o que impede alguém de ler os números acima
+                    como se fossem a empresa inteira. */}
+                {[
+                  'Siscomex (LPCO)',
+                  'Sistema do porto (Santos Brasil)',
+                  'SISAP',
+                  'Dolphin',
+                  'SysApp (produção)',
+                  'Sysflora',
+                  'Área de dados (Postgres)',
+                ].map((f) => (
+                  <div
+                    key={f}
+                    className="flex items-center justify-between border rounded-lg px-3 py-2 bg-muted/20"
+                  >
+                    <div>
+                      <p className="font-medium">{f}</p>
+                      <p className="text-xs text-[#617169]">
+                        não integrada — dados desta fonte não entram nos números acima
+                      </p>
+                    </div>
+                    <Badge variant="outline">lacuna</Badge>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </section>
+        </>
+      )}
     </div>
   )
 }

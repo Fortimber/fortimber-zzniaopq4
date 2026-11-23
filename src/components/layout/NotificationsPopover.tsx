@@ -1,9 +1,32 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { Bell, CheckCircle2, ChevronRight, ExternalLink } from 'lucide-react'
-import { SAMPLE_NOTIFICATION } from '@/data/dashboard'
+import { Link } from 'react-router-dom'
+import { Bell, CheckCircle2, ChevronRight } from 'lucide-react'
+import pb from '@/lib/pocketbase/client'
+
+// F2 — sino com notificações REAIS.
+//
+// ANTES: mostrava um único item fixo — "Volume de entrega abaixo do planejado em
+// Expedição #102" — que não existe. O sino tinha bolinha de "1 nova" para sempre,
+// inclusive num sistema sem nenhum alerta. Um alerta falso é pior que nenhum:
+// ensina a pessoa a ignorar o sino.
+//
+// AGORA: conta execuções com erro e divergências abertas. Zero alerta = sino
+// limpo, sem bolinha.
+
+interface Alerta {
+  id: string
+  titulo: string
+  detalhe: string
+  quando: string
+  href: string
+}
+
+const dataBR = (iso: string) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '')
 
 export const NotificationsPopover: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false)
+  const [alertas, setAlertas] = useState<Alerta[]>([])
+  const [carregado, setCarregado] = useState(false)
   const popoverRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -12,14 +35,65 @@ export const NotificationsPopover: React.FC = () => {
         setIsOpen(false)
       }
     }
-
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside)
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside)
-    }
+    if (isOpen) document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [isOpen])
+
+  useEffect(() => {
+    let vivo = true
+    const carregar = async () => {
+      const lista: Alerta[] = []
+      try {
+        // execuções recentes que não terminaram bem
+        const execs = await pb.collection('execucoes_omie').getList(1, 20, {
+          sort: '-created',
+          requestKey: null,
+        })
+        for (const e of execs.items as unknown as Record<string, unknown>[]) {
+          const resultado = String(e.resultado ?? '')
+          if (resultado === 'ok') continue
+          lista.push({
+            id: 'ex-' + String(e.id),
+            titulo: 'Coleta do Omie com falha',
+            detalhe: String(e.mensagem_erro || e.metodo || 'sem detalhe'),
+            quando: String(e.created ?? ''),
+            href: '/omie',
+          })
+        }
+      } catch {
+        /* sem permissão ou collection vazia: sem alerta */
+      }
+
+      try {
+        const divs = await pb.collection('divergencias').getList(1, 20, {
+          filter: 'estado = "aberta"',
+          sort: '-created',
+          requestKey: null,
+        })
+        for (const d of divs.items as unknown as Record<string, unknown>[]) {
+          lista.push({
+            id: 'dv-' + String(d.id),
+            titulo: String(d.origem ?? 'Divergência'),
+            detalhe: String(d.descricao ?? ''),
+            quando: String(d.created ?? ''),
+            href: '/omie',
+          })
+        }
+      } catch {
+        /* idem */
+      }
+
+      if (!vivo) return
+      setAlertas(lista.slice(0, 10))
+      setCarregado(true)
+    }
+    void carregar()
+    return () => {
+      vivo = false
+    }
+  }, [])
+
+  const total = alertas.length
 
   return (
     <div className="relative" ref={popoverRef}>
@@ -31,61 +105,81 @@ export const NotificationsPopover: React.FC = () => {
         aria-expanded={isOpen}
       >
         <Bell className="w-5 h-5" />
-        {/* Amber dot indicator */}
-        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#D97706] ring-2 ring-white" />
+        {/* bolinha SÓ quando há alerta real */}
+        {total > 0 && (
+          <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#D97706] ring-2 ring-white" />
+        )}
       </button>
 
       {isOpen && (
         <div
           role="dialog"
           aria-label="Notificações"
-          className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl border border-[#E5E9E4] shadow-lg py-2 z-50 animate-fade-in"
+          className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl border border-[#E5E9E4] shadow-lg py-2 z-50"
         >
           <div className="px-4 py-2 border-b border-[#E5E9E4] flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-[#1A2E28]">Notificações</span>
-              <span className="text-[10px] bg-[#D97706]/10 text-[#D97706] font-semibold px-1.5 py-0.5 rounded-full">
-                1 nova
-              </span>
+              {total > 0 && (
+                <span className="text-[10px] bg-[#D97706]/10 text-[#D97706] font-semibold px-1.5 py-0.5 rounded-full">
+                  {total} {total === 1 ? 'nova' : 'novas'}
+                </span>
+              )}
             </div>
-            <span className="text-xs text-[#617169]">Operacional</span>
           </div>
 
-          <div className="p-3">
-            <div className="p-3 rounded-lg bg-[#F6F7F4]/60 border border-[#E5E9E4]/80 hover:bg-[#F6F7F4] transition-colors">
-              <div className="flex items-start gap-2.5">
-                <span className="w-2 h-2 rounded-full bg-[#D97706] shrink-0 mt-1.5" />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#1A2E28]">
-                      {SAMPLE_NOTIFICATION.title}
-                    </span>
-                    <span className="text-[10px] text-[#617169]">
-                      {SAMPLE_NOTIFICATION.timestamp}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#617169] mt-1 leading-relaxed">
-                    {SAMPLE_NOTIFICATION.message}
-                  </p>
-                </div>
+          <div className="p-3 max-h-80 overflow-y-auto">
+            {!carregado && <p className="text-xs text-[#617169]">Carregando…</p>}
+
+            {carregado && total === 0 && (
+              <div className="p-4 text-center">
+                <CheckCircle2 className="w-6 h-6 text-[#34785A] mx-auto mb-2" />
+                <p className="text-sm text-[#1A2E28] font-medium">Sem alertas</p>
+                <p className="text-xs text-[#617169] mt-1">
+                  Nenhuma falha de coleta e nenhuma divergência aberta.
+                </p>
               </div>
-            </div>
+            )}
+
+            {alertas.map((a) => (
+              <Link
+                key={a.id}
+                to={a.href}
+                onClick={() => setIsOpen(false)}
+                className="block p-3 rounded-lg hover:bg-[#F6F7F4] transition-colors mb-1"
+              >
+                <div className="flex items-start gap-2.5">
+                  <span className="w-2 h-2 rounded-full bg-[#D97706] shrink-0 mt-1.5" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#1A2E28] truncate">
+                        {a.titulo}
+                      </span>
+                      <span className="text-[10px] text-[#617169] shrink-0">
+                        {dataBR(a.quando)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#617169] mt-1 leading-relaxed line-clamp-2">
+                      {a.detalhe}
+                    </p>
+                  </div>
+                </div>
+              </Link>
+            ))}
           </div>
 
-          <div className="px-4 py-2 border-t border-[#E5E9E4] flex items-center justify-between bg-[#F6F7F4]/30">
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              className="text-xs font-medium text-[#34785A] hover:text-[#2B6349] transition-colors inline-flex items-center gap-1"
-            >
-              <span>Ver todas</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-            <span className="text-[11px] text-[#617169] flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3 text-[#34785A]" />
-              Sincronizado
-            </span>
-          </div>
+          {total > 0 && (
+            <div className="px-4 py-2 border-t border-[#E5E9E4]">
+              <Link
+                to="/omie"
+                onClick={() => setIsOpen(false)}
+                className="text-xs font-medium text-[#34785A] hover:text-[#2B6349] transition-colors inline-flex items-center gap-1"
+              >
+                <span>Ver no painel Omie</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          )}
         </div>
       )}
     </div>

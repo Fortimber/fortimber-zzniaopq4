@@ -221,11 +221,26 @@ export const Omie: React.FC = () => {
 
   const totalSugeridos = painel?.pendencias.sugeridos.length ?? 0
   const totalDivergentes = painel?.pendencias.divergentes.length ?? 0
-  // margem "100%" com despesa pendente é margem falsa: não foi apurada
-  const margemNaoApurada =
-    !!painel &&
-    painel.totais.despesa_confirmada === 0 &&
-    (painel.totais.despesa_pendente > 0 || totalSugeridos > 0)
+
+  // =====================================================================
+  // MARGEM OCULTA — decisão de escopo de 23/11/2026, item 6
+  // =====================================================================
+  //
+  // "Margem por contrato: oculta até a definição financeira ser aprovada."
+  //
+  // O motivo é técnico, não estético: margem exige política de custo, câmbio,
+  // imposto, frete e reconhecimento. Sem essa definição aprovada pela Fortimber,
+  // o número é uma conta NOSSA com aparência de resultado contábil — e alguém
+  // decide com base nele.
+  //
+  // Receita e despesa continuam visíveis (são dado de origem, não cálculo
+  // nosso). O que sai é o RESULTADO: margem em reais e em percentual.
+  //
+  // Ao aprovar a definição financeira, basta trocar a constante para true.
+  const MARGEM_LIBERADA = false
+
+  void totalSugeridos
+  void totalDivergentes
 
   return (
     <div className="space-y-6">
@@ -266,27 +281,27 @@ export const Omie: React.FC = () => {
               parecia margem cheia). Aqui a margem é declarada NÃO APURADA até que
               ao menos uma despesa esteja confirmada — e o cenário otimista aparece
               ao lado, para a diretoria ver o intervalo real. */}
-          <Card className={margemNaoApurada ? 'border-gray-300' : ''}>
+          <Card className="border-gray-300">
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm text-[#617169]">Margem apurada</CardTitle>
+              <CardTitle className="text-sm text-[#617169]">
+                {MARGEM_LIBERADA ? 'Margem apurada' : 'Despesa confirmada'}
+              </CardTitle>
             </CardHeader>
             <CardContent>
-              {margemNaoApurada ? (
+              {MARGEM_LIBERADA ? (
                 <>
-                  <p className="text-2xl font-semibold text-gray-500">não apurada</p>
+                  <p className="text-2xl font-semibold text-gray-500">aguardando definição</p>
                   <p className="text-xs text-[#617169]">
-                    nenhuma despesa confirmada ainda · se confirmar tudo:{' '}
-                    {brl(painel.totais.margemSeTudoConfirmado)}
+                    margem oculta até a definição financeira ser aprovada
                   </p>
                 </>
               ) : (
                 <>
-                  <p className="text-2xl font-semibold">{brl(painel.totais.margem)}</p>
+                  <p className="text-2xl font-semibold">{brl(painel.totais.despesa_confirmada)}</p>
                   <p className="text-xs text-[#617169]">
-                    {pct(painel.totais.margem_percentual)} da receita
-                    {painel.totais.despesa_pendente > 0 && (
-                      <> · se confirmar tudo: {brl(painel.totais.margemSeTudoConfirmado)}</>
-                    )}
+                    {painel.totais.despesa_pendente > 0
+                      ? `+ ${brl(painel.totais.despesa_pendente)} aguardando confirmação`
+                      : 'só o que uma pessoa confirmou'}
                   </p>
                 </>
               )}

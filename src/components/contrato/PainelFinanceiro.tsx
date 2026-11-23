@@ -36,6 +36,21 @@ import {
 // Quando não há nota, o painel diz o que fazer (rodar a coleta), em vez de
 // mostrar zero como se o contrato não tivesse receita.
 
+/**
+ * MARGEM OCULTA — decisão de escopo de 23/11/2026, item 6:
+ * "Margem por contrato: oculta até a definição financeira ser aprovada."
+ *
+ * O motivo é técnico. Margem exige política de custo, câmbio, imposto, frete e
+ * reconhecimento. Sem essa definição aprovada pela Fortimber, o número que o
+ * sistema calcularia seria uma conta nossa com aparência de resultado contábil.
+ *
+ * Receita, volume e despesa continuam visíveis: são dado de origem, não
+ * cálculo nosso. O que fica oculto é o RESULTADO.
+ *
+ * Ao aprovar a política financeira, trocar para true.
+ */
+const MARGEM_LIBERADA = false
+
 interface Props {
   financeiro: FinanceiroDoContrato | null
   carregando?: boolean
@@ -103,15 +118,30 @@ export const PainelFinanceiro: React.FC<Props> = ({ financeiro, carregando, valo
                   : 'só o que uma pessoa confirmou'}
               </p>
             </div>
-            <div className="border rounded-lg p-3">
-              <p className="text-xs text-[#617169]">Margem</p>
-              <p className="text-xl font-semibold">
-                {t.margem == null ? 'não apurada' : brl(t.margem)}
-              </p>
-              <p className="text-xs text-[#617169]">
-                {t.margemPercentual != null ? `${t.margemPercentual}%` : 'falta despesa confirmada'}
-              </p>
-            </div>
+            {MARGEM_LIBERADA ? (
+              <div className="border rounded-lg p-3">
+                <p className="text-xs text-[#617169]">Margem</p>
+                <p className="text-xl font-semibold">
+                  {t.margem == null ? 'não apurada' : brl(t.margem)}
+                </p>
+                <p className="text-xs text-[#617169]">
+                  {t.margemPercentual != null
+                    ? `${t.margemPercentual}%`
+                    : 'falta despesa confirmada'}
+                </p>
+              </div>
+            ) : (
+              /* DECISÃO DE ESCOPO 23/11/2026, item 6: margem oculta até a
+                 definição financeira ser aprovada. No lugar dela fica o dado
+                 de ORIGEM — receita e despesa, que não são cálculo nosso. */
+              <div className="border rounded-lg p-3 bg-muted/30">
+                <p className="text-xs text-[#617169]">Resultado</p>
+                <p className="text-sm font-medium">aguardando definição</p>
+                <p className="text-xs text-[#617169]">
+                  margem oculta até a política financeira ser aprovada
+                </p>
+              </div>
+            )}
           </div>
 
           {/* contratado × faturado */}

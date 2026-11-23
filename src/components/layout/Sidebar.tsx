@@ -14,7 +14,37 @@ import {
   Trees,
   X,
 } from 'lucide-react'
-import { NAVIGATION_ITEMS, USER_PROFILE, type NavItemConfig } from '@/data/dashboard'
+import pb from '@/lib/pocketbase/client'
+import { NAVIGATION_ITEMS, type NavItemConfig } from '@/data/dashboard'
+
+/** Usuário autenticado — mesmo critério do Header, sem perfil fictício. */
+const usuarioAtual = () => {
+  const rec = pb.authStore.record as unknown as {
+    name?: string
+    email?: string
+    role?: string
+  } | null
+  if (!pb.authStore.isValid || !rec) {
+    return { nome: 'Não autenticado', papel: '', iniciais: '?' }
+  }
+  const nome = String(rec.name || rec.email || 'Usuário')
+  const papelCru = String(rec.role || '')
+  const papel =
+    papelCru === 'admin'
+      ? 'Administrador'
+      : papelCru === 'operador'
+        ? 'Operador'
+        : papelCru === 'leitor'
+          ? 'Leitor'
+          : papelCru || 'sem papel'
+  const iniciais = nome
+    .split(/[\s@.]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('')
+  return { nome, papel, iniciais: iniciais || '?' }
+}
 
 interface SidebarProps {
   currentPath?: string
@@ -39,6 +69,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen = false,
   onCloseMobile,
 }) => {
+  const usuario = usuarioAtual()
   const groups: Array<'PRINCIPAL' | 'OPERACIONAL' | 'SISTEMA'> = [
     'PRINCIPAL',
     'OPERACIONAL',
@@ -164,14 +195,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex items-center justify-between p-2 rounded-lg hover:bg-white/[0.03] transition-colors">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-full bg-[#34785A] flex items-center justify-center text-xs font-semibold text-white tracking-wide shrink-0 shadow-sm border border-[#34785A]/60">
-              {USER_PROFILE.initials}
+              {usuario.iniciais}
             </div>
             <div className="flex flex-col min-w-0">
               <span className="text-xs font-medium text-white truncate leading-tight">
-                {USER_PROFILE.name}
+                {usuario.nome}
               </span>
               <span className="text-[11px] text-white/50 truncate leading-tight mt-0.5">
-                {USER_PROFILE.role}
+                {usuario.papel}
               </span>
             </div>
           </div>
