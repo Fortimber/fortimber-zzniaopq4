@@ -117,6 +117,17 @@ export const NotificationsPopover: React.FC = () => {
       }
 
       if (!vivo) return
+      // ORDENAR ANTES DE CORTAR.
+      //
+      // BUG REAL: o corte era `lista.slice(0, 10)` na ordem em que os blocos
+      // foram montados — primeiro Omie, depois fontes, depois divergências.
+      // Com 10 falhas do Omie, a falha da carga CSV nunca aparecia, mesmo sendo
+      // a mais recente. Um alerta que existe mas não é mostrado é pior que não
+      // ter alerta: dá a impressão de que a fonte está bem.
+      //
+      // Ordenar por data descendente e cortar depois garante que o que quebrou
+      // por último é o que aparece primeiro.
+      lista.sort((a, b) => String(b.quando).localeCompare(String(a.quando)))
       setAlertas(lista.slice(0, 10))
       setCarregado(true)
     }
