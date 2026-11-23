@@ -19,6 +19,25 @@ routerAdd(
     const evidencia = String((body && body.evidencia) || '')
     const observacao = String((body && body.observacao) || '')
 
+    // F2-T09 (SPEC-F2-03): a resposta é ligada ao USUÁRIO LOGADO.
+    //
+    // O QUE MUDOU: antes o campo `representante` era texto livre — a pessoa
+    // digitava o próprio nome, e nada ligava a resposta a uma identidade. Agora
+    // `respondido_por` recebe o id e o e-mail de quem está autenticado, e
+    // `papel_uat` recebe o papel declarado NA CONTA, não o que foi digitado no
+    // formulário.
+    //
+    // CONTA DE FIXTURE NÃO FAZ UAT. `uat@fortimber.local` existe para os testes
+    // automatizados e não representa ninguém do negócio. Um aceite assinado por
+    // ela não vale como aceite humano — então o hook recusa.
+    const email = String(auth.getString('email') || '').toLowerCase()
+    const nome = String(auth.getString('name') || email || auth.id)
+    if (email.indexOf('uat@') === 0 || email.indexOf('teste@') === 0) {
+      return e.forbiddenError(
+        'A conta de teste (uat@) não pode responder a UAT. Entre com a sua conta individual.',
+      )
+    }
+
     const PAPEIS = ['champion', 'comercial', 'producao', 'aprovador']
     const RESULTADOS = ['aprovado', 'reprovado', 'pendente']
     if (!cenarioId) return e.badRequestError('cenario_id obrigatório')
@@ -56,7 +75,8 @@ routerAdd(
     rec.set('observado', observado)
     rec.set('evidencia', evidencia)
     rec.set('observacao', observacao)
-    rec.set('respondido_por', auth.id)
+    // trilha de identidade: id E nome, para a ata dizer QUEM assinou
+    rec.set('respondido_por', nome + ' <' + email + '> (id ' + auth.id + ')')
     $app.save(rec)
 
     $app

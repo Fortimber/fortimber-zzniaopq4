@@ -1,5 +1,5 @@
 /* Main App Component - Handles routing (using react-router-dom), query client and other providers - use this file to add all routes */
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -12,10 +12,15 @@ import Uat from './pages/Uat'
 import Omie from './pages/Omie'
 import Faturamento from './pages/Faturamento'
 import Fontes from './pages/Fontes'
+import Login from './pages/Login'
 import Layout from './components/Layout'
+import RotaProtegida from './components/RotaProtegida'
 
-// ONLY IMPORT AND RENDER WORKING PAGES, NEVER ADD PLACEHOLDER COMPONENTS OR PAGES IN THIS FILE
-// AVOID REMOVING ANY CONTEXT PROVIDERS FROM THIS FILE (e.g. TooltipProvider, Toaster, Sonner)
+// F2-T10 (SPEC-F2-03): login único em /login e guarda de rota.
+//
+// Antes cada página tinha o próprio formulário de login, com e-mail
+// pré-preenchido no código. Aqui existe UMA porta de entrada e toda rota
+// interna passa por RotaProtegida.
 
 const App = () => (
   <BrowserRouter>
@@ -23,7 +28,14 @@ const App = () => (
       <Toaster />
       <Sonner />
       <Routes>
-        <Route element={<Layout />}>
+        <Route path="/login" element={<Login />} />
+        <Route
+          element={
+            <RotaProtegida>
+              <Layout />
+            </RotaProtegida>
+          }
+        >
           <Route path="/" element={<Index />} />
           <Route path="/cargas" element={<Cargas />} />
           <Route path="/contratos" element={<Contratos />} />
@@ -34,7 +46,7 @@ const App = () => (
           <Route path="/faturamento" element={<Faturamento />} />
           <Route path="/fontes" element={<Fontes />} />
           {/* Rotas desconhecidas caem no Index envolto pelo AppLayout */}
-          <Route path="*" element={<Index />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </TooltipProvider>
