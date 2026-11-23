@@ -48,6 +48,10 @@ export interface ContratoLista {
   saldo_motivo: string
   entregue: number | null
   produzido: number | null
+  /** F2-T02: total de entrega por fonte ({fonte: qtd}) */
+  fontes_resumo?: Record<string, number>
+  /** F2-T02: as fontes discordam? então o saldo não foi calculado */
+  divergencia_fontes?: boolean
   atualizado_em: string
 }
 
@@ -192,6 +196,19 @@ function montarLista(
       : null
     : ((it?.quantidade_vigente as number | null) ?? null)
 
+  // F2-T02: o resumo por fonte vive no ITEM (é ele que carrega o saldo).
+  // A lista de contratos expõe os dois campos para o detalhe desenhar o bloco
+  // "Entregue por fonte" sem uma consulta extra.
+  let fontesResumo: Record<string, number> = {}
+  try {
+    const bruto = it?.fontes_resumo
+    if (typeof bruto === 'string' && bruto.trim()) fontesResumo = JSON.parse(bruto)
+    else if (bruto && typeof bruto === 'object') fontesResumo = bruto as Record<string, number>
+  } catch {
+    fontesResumo = {}
+  }
+  const divergenciaFontes = it?.divergencia_fontes === true
+
   const temQuantidade = semItem ? qtdBruta != null && qtdBruta > 0 : !quantidadeAusente(it!)
 
   // Sem item não há eventos, logo o saldo é o próprio volume contratado — mas
@@ -235,6 +252,8 @@ function montarLista(
     entregue,
     produzido,
     atualizado_em: c.updated ?? '',
+    fontes_resumo: fontesResumo,
+    divergencia_fontes: divergenciaFontes,
   }
 }
 
