@@ -39,6 +39,7 @@ routerAdd(
 
     const col = $app.findCollectionByNameOrId('divergencias')
     const criadas = {}
+    const falhas = {}
     const abertasPorChave = {}
 
     // índice do que já está aberto, para não duplicar
@@ -73,6 +74,21 @@ routerAdd(
         criadas[origem] = (criadas[origem] || 0) + 1
         return true
       } catch (err) {
+        // NÃO engolir: um tipo inválido no select derrubava o registro e o
+        // relatório dizia "0 divergências" como se estivesse tudo bem.
+        // Foi assim que `nota_sem_pedido` ficou invisível com 2.682 notas.
+        $app
+          .logger()
+          .error(
+            'divergencias: falha ao registrar',
+            'origem',
+            origem,
+            'ref',
+            referencia,
+            'erro',
+            String(err),
+          )
+        falhas[origem] = (falhas[origem] || 0) + 1
         return false
       }
     }
@@ -286,9 +302,34 @@ routerAdd(
     }
 
     const total = Object.keys(criadas).reduce((s, k) => s + criadas[k], 0)
-    $app.logger().info('divergencias: detecção concluída', 'ator', auth.id, 'criadas', total)
+    const totalFalhas = Object.keys(falhas).reduce((s, k) => s + falhas[k], 0)
+    $app
+      .logger()
+      .info(
+        'divergencias: detecção concluída',
+        'ator',
+        auth.id,
+        'criadas',
+        total,
+        'falhas',
+        totalFalhas,
+      )
 
-    return e.json(200, { ok: true, criadas: criadas, total_novas: total })
+    // O relatório diz o que FALHOU, não só o que criou. Sem isso "0 novas"
+    // pode significar "tudo certo" ou "o registro está quebrado".
+    return e.json(200, {
+      ok: totalFalhas === 0,
+      criadas: criadas,
+      total_novas: total,
+      falhas: falhas,
+      total_falhas: totalFalhas,
+      aviso:
+        totalFalhas > 0
+          ? 'Houve falha ao gravar: ' +
+            JSON.stringify(falhas) +
+            '. Provável valor inválido no campo origem.'
+          : '',
+    })
   },
   $apis.requireAuth(),
 )
