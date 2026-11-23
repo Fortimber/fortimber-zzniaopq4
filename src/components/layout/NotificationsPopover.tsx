@@ -64,6 +64,39 @@ export const NotificationsPopover: React.FC = () => {
         /* sem permissão ou collection vazia: sem alerta */
       }
 
+      // EXECUÇÕES DE FONTE (F2-T45)
+      //
+      // BUG REAL (23/11/2026): o sino lia SÓ `execucoes_omie`. Toda execução
+      // registrada pelo caminho novo — `execucoes_fonte`, que é o que a tela
+      // Fontes usa e o que o aceite §8 pede ("falha de fonte gera sinal
+      // visível") — era invisível aqui. Uma carga CSV que falhasse não avisava
+      // ninguém.
+      //
+      // Agora as duas origens entram, com títulos diferentes para a pessoa
+      // saber o que quebrou.
+      try {
+        const execsFonte = await pb.collection('execucoes_fonte').getList(1, 20, {
+          sort: '-created',
+          requestKey: null,
+        })
+        for (const e of execsFonte.items as unknown as Record<string, unknown>[]) {
+          const resultado = String(e.resultado ?? '')
+          if (resultado === 'ok') continue
+          lista.push({
+            id: 'ef-' + String(e.id),
+            titulo:
+              resultado === 'parcial'
+                ? 'Sincronização parcial — ' + String(e.fonte ?? '')
+                : 'Falha na fonte — ' + String(e.fonte ?? ''),
+            detalhe: String(e.erro || 'execução sem detalhe de erro'),
+            quando: String(e.iniciado_em || e.created || ''),
+            href: '/fontes',
+          })
+        }
+      } catch {
+        /* collection vazia ou sem permissão */
+      }
+
       try {
         const divs = await pb.collection('divergencias').getList(1, 20, {
           filter: 'estado = "aberta"',
