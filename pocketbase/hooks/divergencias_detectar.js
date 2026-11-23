@@ -93,32 +93,55 @@ routerAdd(
       pedidos = []
     }
 
+    // AGRUPAR POR CLIENTE, NÃO UMA LINHA POR PEDIDO.
+    //
+    // Medido na primeira execução: 1.326 pedidos sem contrato viraram 1.326
+    // linhas na fila. Isso não é fila, é parede — ninguém resolve 1.326 itens,
+    // e a fila vira a tela que todos ignoram. A unidade de trabalho é o CLIENTE:
+    // "82 pedidos da AMAFIBRA sem contrato" é uma decisão; 82 linhas são 82
+    // decisões da mesma coisa.
+    //
+    // A referência fica `cliente:<nome>` e a descrição diz quantos pedidos.
+    const semContratoPorCliente = {}
+    const ambiguosPorCliente = {}
+
     for (const p of pedidos) {
-      const num = String(p.get('numero_pedido') || p.get('codigo_pedido') || '')
+      const cli = p.getString('cliente_nome') || '(sem cliente)'
       const temSugestao = String(p.getString('sugestao_contrato_id') || '') !== ''
       const score = p.get('sugestao_score')
-      const cli = p.getString('cliente_nome')
+      const valor = p.get('valor_total')
+
       if (temSugestao && score != null && score < 0.9) {
-        registrar(
-          'contrato_ambiguo',
-          'pedido:' + num,
-          'Pedido ' +
-            num +
-            ' (' +
-            cli +
-            ') tem sugestão fraca (' +
-            Math.round(score * 100) +
-            '%) — precisa de escolha humana',
-          p.get('valor_total'),
-        )
+        const a = ambiguosPorCliente[cli] || { n: 0, valor: 0 }
+        a.n++
+        if (valor != null) a.valor += valor
+        ambiguosPorCliente[cli] = a
       } else if (!temSugestao) {
-        registrar(
-          'pedido_sem_contrato',
-          'pedido:' + num,
-          'Pedido ' + num + ' (' + cli + ') não encontrou contrato compatível',
-          p.get('valor_total'),
-        )
+        const s = semContratoPorCliente[cli] || { n: 0, valor: 0 }
+        s.n++
+        if (valor != null) s.valor += valor
+        semContratoPorCliente[cli] = s
       }
+    }
+
+    for (const cli in semContratoPorCliente) {
+      const g = semContratoPorCliente[cli]
+      registrar(
+        'pedido_sem_contrato',
+        'cliente:' + cli,
+        g.n + ' pedido(s) de ' + cli + ' sem contrato compatível',
+        g.valor > 0 ? g.valor : null,
+      )
+    }
+
+    for (const cli in ambiguosPorCliente) {
+      const g = ambiguosPorCliente[cli]
+      registrar(
+        'contrato_ambiguo',
+        'cliente:' + cli,
+        g.n + ' pedido(s) de ' + cli + ' com sugestão fraca — precisa de escolha humana',
+        g.valor > 0 ? g.valor : null,
+      )
     }
 
     // ---------------------------------------------------------------
