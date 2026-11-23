@@ -18,38 +18,36 @@ import {
   type ValorDoContrato,
 } from '@/services/financeiroContrato'
 
-// F2 — Painel financeiro do contrato (04/11/2026).
+// F2 — Painel financeiro do contrato (v0.0.112).
 //
-// O QUE ELE MOSTRA, E EM QUE ORDEM
+// ESCOPO REDUZIDO POR DECISÃO DE 23/11/2026.
 //
-//   1. o resultado: receita faturada, volume, despesa e margem
-//   2. as NOTAS que compõem a receita (com origem: Omie ou manual)
-//   3. as DESPESAS, com o elo para a nota e se alguém confirmou
-//   4. a comparação contratado × faturado
+// A decisão de escopo da Fase 2, item 6, diz: "Margem por contrato: oculta até
+// a definição financeira ser aprovada". E a instrução de 23/11 complementa:
+// "oculte o bloco de despesas e margem do painel financeiro (mostre só NFs e
+// valores por moeda)".
 //
-// A REGRA DE HONESTIDADE
+// Então este painel mostra o que é DADO DE ORIGEM:
 //
-// Margem só aparece quando existe despesa CONFIRMADA por uma pessoa. Sem isso
-// o número seria "receita menos o que a máquina achou que era despesa" — e
-// alguém tomaria decisão com base nele.
+//   • receita faturada (soma das NFs, vinda do Omie)
+//   • volume faturado (dos itens das NFs)
+//   • valor contratado, por moeda, sem somar moedas diferentes
+//   • a lista de NFs, com número, série, emissão, volume, valor e origem
 //
-// Quando não há nota, o painel diz o que fazer (rodar a coleta), em vez de
-// mostrar zero como se o contrato não tivesse receita.
-
-/**
- * MARGEM OCULTA — decisão de escopo de 23/11/2026, item 6:
- * "Margem por contrato: oculta até a definição financeira ser aprovada."
- *
- * O motivo é técnico. Margem exige política de custo, câmbio, imposto, frete e
- * reconhecimento. Sem essa definição aprovada pela Fortimber, o número que o
- * sistema calcularia seria uma conta nossa com aparência de resultado contábil.
- *
- * Receita, volume e despesa continuam visíveis: são dado de origem, não
- * cálculo nosso. O que fica oculto é o RESULTADO.
- *
- * Ao aprovar a política financeira, trocar para true.
- */
-const MARGEM_LIBERADA = false
+// O que NÃO aparece mais:
+//
+//   • despesa confirmada / pendente — o bloco inteiro saiu
+//   • margem em reais e em percentual
+//   • a tabela de despesas ligadas às notas
+//
+// POR QUE SAIR E NÃO APENAS AVISAR: margem exige política de custo, câmbio,
+// imposto, frete e reconhecimento. Sem essa definição aprovada pela Fortimber,
+// o número é uma conta NOSSA com aparência de resultado contábil. Um aviso ao
+// lado não impede alguém de citá-lo numa reunião.
+//
+// O serviço `financeiroContrato.ts` continua calculando despesa e margem: o
+// dado existe e está correto. Quando a política financeira for aprovada, é só
+// voltar a exibir — nada precisa ser recalculado.
 
 interface Props {
   financeiro: FinanceiroDoContrato | null
@@ -73,9 +71,9 @@ export const PainelFinanceiro: React.FC<Props> = ({ financeiro, carregando, valo
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Financeiro</CardTitle>
+          <CardTitle>Notas fiscais</CardTitle>
         </CardHeader>
-        <CardContent className="text-sm text-[#617169]">Carregando notas e despesas…</CardContent>
+        <CardContent className="text-sm text-[#617169]">Carregando notas…</CardContent>
       </Card>
     )
   }
@@ -88,18 +86,19 @@ export const PainelFinanceiro: React.FC<Props> = ({ financeiro, carregando, valo
 
   return (
     <div className="space-y-4">
-      {/* ---------- resultado ---------- */}
       <Card>
         <CardHeader>
-          <CardTitle>Financeiro do contrato</CardTitle>
+          <CardTitle>Notas fiscais e valores do contrato</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Indicadores de ORIGEM: receita, volume e quantidade de notas.
+              Nenhum deles é cálculo nosso — são somas do que a fonte emitiu. */}
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
             <div className="border rounded-lg p-3">
               <p className="text-xs text-[#617169]">Receita faturada</p>
               <p className="text-xl font-semibold">{semNota ? '—' : brl(t.receita)}</p>
               <p className="text-xs text-[#617169]">
-                {semNota ? 'nenhuma nota' : `${t.notaCount} nota(s)`}
+                {semNota ? 'nenhuma nota' : `soma de ${t.notaCount} nota(s)`}
               </p>
             </div>
             <div className="border rounded-lg p-3">
@@ -110,65 +109,15 @@ export const PainelFinanceiro: React.FC<Props> = ({ financeiro, carregando, valo
               </p>
             </div>
             <div className="border rounded-lg p-3">
-              <p className="text-xs text-[#617169]">Despesa confirmada</p>
-              <p className="text-xl font-semibold">{brl(t.despesaConfirmada)}</p>
+              <p className="text-xs text-[#617169]">Notas emitidas</p>
+              <p className="text-xl font-semibold">{t.notaCount}</p>
               <p className="text-xs text-[#617169]">
-                {t.despesaPendente > 0
-                  ? `+ ${brl(t.despesaPendente)} aguardando confirmação`
-                  : 'só o que uma pessoa confirmou'}
+                {t.notasCanceladas > 0
+                  ? `${t.notasCanceladas} cancelada(s) fora da receita`
+                  : 'nenhuma cancelada'}
               </p>
             </div>
-            {MARGEM_LIBERADA ? (
-              <div className="border rounded-lg p-3">
-                <p className="text-xs text-[#617169]">Margem</p>
-                <p className="text-xl font-semibold">
-                  {t.margem == null ? 'não apurada' : brl(t.margem)}
-                </p>
-                <p className="text-xs text-[#617169]">
-                  {t.margemPercentual != null
-                    ? `${t.margemPercentual}%`
-                    : 'falta despesa confirmada'}
-                </p>
-              </div>
-            ) : (
-              /* DECISÃO DE ESCOPO 23/11/2026, item 6: margem oculta até a
-                 definição financeira ser aprovada. No lugar dela fica o dado
-                 de ORIGEM — receita e despesa, que não são cálculo nosso. */
-              <div className="border rounded-lg p-3 bg-muted/30">
-                <p className="text-xs text-[#617169]">Resultado</p>
-                <p className="text-sm font-medium">aguardando definição</p>
-                <p className="text-xs text-[#617169]">
-                  margem oculta até a política financeira ser aprovada
-                </p>
-              </div>
-            )}
           </div>
-
-          {/* contratado × faturado */}
-          {ct.m3 != null && (
-            <div className="text-sm">
-              <div className="flex justify-between mb-1">
-                <span className="text-[#617169]">Faturado sobre contratado</span>
-                <span className="font-medium">
-                  {fmtM3(t.volumeFaturado)} / {fmtM3(ct.m3)}
-                </span>
-              </div>
-              <div className="h-2 w-full rounded bg-gray-200 overflow-hidden">
-                <div
-                  className={`h-full ${ct.m3Excedente > 0 ? 'bg-red-500' : 'bg-[#34785A]'}`}
-                  style={{ width: `${Math.min(100, Math.max(0, ct.percentualFaturado ?? 0))}%` }}
-                />
-              </div>
-              <div className="flex justify-between mt-1 text-xs text-[#617169]">
-                <span>{ct.percentualFaturado ?? 0}% faturado</span>
-                <span>
-                  {ct.m3Excedente > 0
-                    ? `${fmtM3(ct.m3Excedente)} acima do contratado`
-                    : `faltam ${fmtM3(ct.m3AFaturar)}`}
-                </span>
-              </div>
-            </div>
-          )}
 
           {/* Valor contratado — pode haver mais de uma moeda, e NUNCA se somam */}
           {valores && valores.length > 0 && (
@@ -196,13 +145,42 @@ export const PainelFinanceiro: React.FC<Props> = ({ financeiro, carregando, valo
             </div>
           )}
 
-          {financeiro.avisos.length > 0 && (
+          {/* contratado × faturado — comparação de volume, não de dinheiro */}
+          {ct.m3 != null && (
+            <div className="text-sm border-t pt-3">
+              <div className="flex justify-between mb-1">
+                <span className="text-[#617169]">Faturado sobre contratado</span>
+                <span className="font-medium">
+                  {fmtM3(t.volumeFaturado)} / {fmtM3(ct.m3)}
+                </span>
+              </div>
+              <div className="h-2 w-full rounded bg-gray-200 overflow-hidden">
+                <div
+                  className={`h-full ${ct.m3Excedente > 0 ? 'bg-red-500' : 'bg-[#34785A]'}`}
+                  style={{ width: `${Math.min(100, Math.max(0, ct.percentualFaturado ?? 0))}%` }}
+                />
+              </div>
+              <div className="flex justify-between mt-1 text-xs text-[#617169]">
+                <span>{ct.percentualFaturado ?? 0}% faturado</span>
+                <span>
+                  {ct.m3Excedente > 0
+                    ? `${fmtM3(ct.m3Excedente)} acima do contratado`
+                    : `faltam ${fmtM3(ct.m3AFaturar)}`}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Avisos que ainda fazem sentido sem despesa: nota e volume */}
+          {financeiro.avisos.filter((a) => !a.toLowerCase().includes('despesa')).length > 0 && (
             <div className="space-y-1">
-              {financeiro.avisos.map((a, i) => (
-                <p key={i} className="text-xs text-amber-700">
-                  • {a}
-                </p>
-              ))}
+              {financeiro.avisos
+                .filter((a) => !a.toLowerCase().includes('despesa'))
+                .map((a, i) => (
+                  <p key={i} className="text-xs text-amber-700">
+                    • {a}
+                  </p>
+                ))}
             </div>
           )}
         </CardContent>
@@ -261,74 +239,6 @@ export const PainelFinanceiro: React.FC<Props> = ({ financeiro, carregando, valo
                       <Badge className={corOrigem(n.origem)}>
                         {n.origem === 'omie' ? 'Omie' : 'manual'}
                       </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ---------- despesas ---------- */}
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            Despesas ligadas às notas
-            {t.despesaCount > 0 && (
-              <span className="ml-2 text-sm font-normal text-[#617169]">
-                {t.despesaCount} · confirmadas {brl(t.despesaConfirmada)}
-              </span>
-            )}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {t.despesaCount === 0 ? (
-            <p className="text-sm text-[#617169]">
-              Nenhuma despesa cita as notas deste contrato. O financeiro referencia a nota na
-              observação da conta a pagar (ex.: “NF 4978 GUILLEMETTE”).
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Tipo</TableHead>
-                  <TableHead>Vencimento</TableHead>
-                  <TableHead className="text-right">Valor</TableHead>
-                  <TableHead>Nota citada</TableHead>
-                  <TableHead>Confirmada</TableHead>
-                  <TableHead>Observação</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {financeiro.despesas.map((d) => (
-                  <TableRow key={d.id}>
-                    <TableCell className="text-sm">{d.tipo_projeto_despesa}</TableCell>
-                    <TableCell className="text-sm">{dataBR(d.vencimento)}</TableCell>
-                    <TableCell className="text-right text-sm font-medium">{brl(d.valor)}</TableCell>
-                    <TableCell className="text-sm">
-                      {d.nota_citada ? (
-                        <span className={d.nota_encontrada ? '' : 'text-amber-700'}>
-                          {d.nota_citada}
-                          {!d.nota_encontrada && ' (não encontrada)'}
-                        </span>
-                      ) : (
-                        '—'
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        className={
-                          d.confirmada
-                            ? 'bg-green-100 text-green-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }
-                      >
-                        {d.confirmada ? 'confirmada' : 'pendente'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-[#617169] max-w-xs truncate">
-                      {d.observacao_original}
                     </TableCell>
                   </TableRow>
                 ))}
