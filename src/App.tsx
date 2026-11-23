@@ -12,6 +12,7 @@ import Uat from './pages/Uat'
 import Omie from './pages/Omie'
 import Faturamento from './pages/Faturamento'
 import Fontes from './pages/Fontes'
+import Divergencias from './pages/Divergencias'
 import Login from './pages/Login'
 import Layout from './components/Layout'
 import RotaProtegida from './components/RotaProtegida'
@@ -45,6 +46,7 @@ const App = () => (
           <Route path="/omie" element={<Omie />} />
           <Route path="/faturamento" element={<Faturamento />} />
           <Route path="/fontes" element={<Fontes />} />
+          <Route path="/divergencias" element={<Divergencias />} />
           {/* Rotas desconhecidas caem no Index envolto pelo AppLayout */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

@@ -13,6 +13,7 @@ import {
   LogOut,
   Trees,
   X,
+  AlertTriangle,
 } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import { NAVIGATION_ITEMS, type NavItemConfig } from '@/data/dashboard'
@@ -62,6 +63,7 @@ const iconMap: Record<string, React.ComponentType<{ className?: string; strokeWi
   Bell,
   Settings,
   ClipboardList,
+  AlertTriangle,
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({

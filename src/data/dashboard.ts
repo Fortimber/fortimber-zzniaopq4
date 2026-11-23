@@ -102,6 +102,14 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
     disabled: false,
     path: '/fontes',
   },
+  {
+    id: 'divergencias',
+    label: 'Divergências',
+    group: 'SISTEMA',
+    icon: 'AlertTriangle',
+    disabled: false,
+    path: '/divergencias',
+  },
 
   // OPERACIONAL
   {
