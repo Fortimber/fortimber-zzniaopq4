@@ -63,7 +63,7 @@ routerAdd(
     const aceitos = num(body.aceitos)
     if (aceitos !== null) rec.set('registros_aceitos', aceitos)
     const rej = num(body.rejeitados)
-    if (rejeitados !== null && rej !== null) rec.set('registros_rejeitados', rej)
+    if (rej !== null) rec.set('registros_rejeitados', rej)
     const checksum = String(body.checksum || '').trim()
     if (checksum) rec.set('checksum', checksum.slice(0, 100))
     const erro = String(body.erro || '').trim()
