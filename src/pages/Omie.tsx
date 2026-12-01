@@ -238,6 +238,7 @@ export const Omie: React.FC = () => {
   //
   // Ao aprovar a definição financeira, basta trocar a constante para true.
   const MARGEM_LIBERADA = false
+  const margemNaoApurada = !MARGEM_LIBERADA
 
   void totalSugeridos
   void totalDivergentes

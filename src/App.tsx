@@ -13,15 +13,7 @@ import Omie from './pages/Omie'
 import Faturamento from './pages/Faturamento'
 import Fontes from './pages/Fontes'
 import Divergencias from './pages/Divergencias'
-import Login from './pages/Login'
 import Layout from './components/Layout'
-import RotaProtegida from './components/RotaProtegida'
-
-// F2-T10 (SPEC-F2-03): login único em /login e guarda de rota.
-//
-// Antes cada página tinha o próprio formulário de login, com e-mail
-// pré-preenchido no código. Aqui existe UMA porta de entrada e toda rota
-// interna passa por RotaProtegida.
 
 const App = () => (
   <BrowserRouter>
@@ -29,14 +21,7 @@ const App = () => (
       <Toaster />
       <Sonner />
       <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route
-          element={
-            <RotaProtegida>
-              <Layout />
-            </RotaProtegida>
-          }
-        >
+        <Route element={<Layout />}>
           <Route path="/" element={<Index />} />
           <Route path="/cargas" element={<Cargas />} />
           <Route path="/contratos" element={<Contratos />} />

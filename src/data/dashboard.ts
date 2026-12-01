@@ -40,6 +40,7 @@ export interface NavItemConfig {
     | 'Truck'
     | 'Bell'
     | 'Settings'
+    | 'AlertTriangle'
   disabled: boolean
   path: string
 }
